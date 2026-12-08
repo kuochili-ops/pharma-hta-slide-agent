@@ -257,6 +257,7 @@ window.AgentEngine = (function () {
     drugName,
     indication,
     pdfFiles = [],
+    nhiCsvFiles = [],
     sourcesConfig = { hta: true, guidelines: true, trials: true, pubmed: true },
     provider = 'groq',
     localBaseUrl = 'http://localhost:11434/v1',
@@ -269,11 +270,11 @@ window.AgentEngine = (function () {
       throw new Error('請先在左側輸入 API Key（Groq / OpenRouter 皆可免費申請且免綁卡），或切換至「本機模型 (Ollama)」。');
     }
 
-    // ---------- STAGE 1: ClinicalTrials + PubMed + PDF Parsing ----------
+    // ---------- STAGE 1: ClinicalTrials + PubMed + PDF + NHIA CSV Parsing ----------
     onStep('apis', 'active');
     onLog(`開始分析目標藥品：${drugName}${indication ? `（適應症：${indication}）` : ''}`);
 
-    const [trials, publications, processedPdfs] = await Promise.all([
+    const [trials, publications, processedPdfs, nhiBenchmark] = await Promise.all([
       sourcesConfig.trials
         ? window.ResearchTools.fetchClinicalTrials(drugName, indication, onLog)
         : Promise.resolve([]),
@@ -288,11 +289,17 @@ window.AgentEngine = (function () {
           }
           return window.ResearchTools.extractPdfText(f);
         })
-      )
+      ),
+      nhiCsvFiles.length > 0 && window.NhiDataAnalyzer
+        ? window.NhiDataAnalyzer.analyzeFiles(nhiCsvFiles, drugName, onLog)
+        : Promise.resolve(null)
     ]);
 
     if (processedPdfs.length > 0) {
       onLog(`已完成 ${processedPdfs.length} 份 HTA PDF 解析`, 'ok');
+    }
+    if (nhiBenchmark) {
+      onLog(`健保開放資料 Top-Down 比對完成：${nhiBenchmark.triangulationNote}`, 'ok');
     }
     onStep('apis', 'done');
 
@@ -468,7 +475,17 @@ window.AgentEngine = (function () {
     "forecast": [
       { "year": "Year 1 (2026)", "patients": 1000, "nhiRevenue": 3.5, "selfPayRevenue": 0.8, "totalRevenue": 4.3 }
     ], // 必須剛好 5 年 (Year 1 ~ Year 5)，金額單位為「新台幣億元」純數字，且 totalRevenue = nhiRevenue + selfPayRevenue
-    "biaComparison": "string (必填，對照 CDE HTA 財務衝擊分析 BIA 的合理性驗證)",
+    "biaComparison": "string (必填，對照 CDE HTA 財務衝擊分析 BIA 與健保歷年申報量×給付價之合理性驗證)",
+    "nhiClaimsBenchmark": {
+      "dataSource": "string (若無上傳 CSV 請填 'AI 依健保公開給付價與申報趨勢推估')",
+      "priceHistory": [
+        { "code": "string", "spec": "string", "startPrice": 5000, "latestPrice": 4000, "changePct": "-20.0%", "period": "string" }
+      ],
+      "yearlyClaims": [
+        { "year": "2023", "volume": 100000, "avgPrice": 4200, "grossRevenueTwd100M": 4.2 }
+      ], // 近 3-4 年健保表面申報金額對照
+      "triangulationNote": "string (Top-Down 健保申報值 vs. Bottom-Up 預估 vs. MEA 折讓差異說明)"
+    },
     "notes": "string"
   },
   "strategyAndRisks": {
@@ -555,12 +572,24 @@ ${schemaPartA}`;
         ? `參考已建立之病患漏斗最終目標人數：${funnelStages[funnelStages.length - 1].stage} = ${funnelStages[funnelStages.length - 1].count} 人`
         : '';
 
+    const nhiCsvBlock = nhiBenchmark
+      ? `\n=== 健保署開放資料 CSV 實測（Top-Down 最高優先依據，請務必以此校準市場規模！）===\n${JSON.stringify(
+          {
+            priceHistory: nhiBenchmark.priceHistory,
+            yearlyClaims: nhiBenchmark.yearlyClaims,
+            triangulationNote: nhiBenchmark.triangulationNote
+          },
+          null,
+          2
+        )}\n`
+      : '';
+
     const promptB = `請為藥品「${partA?.meta?.drugName || drugName}」（適應症：${partA?.meta?.indication || indication || '主要適應症'}）嚴格輸出「第 6–9 頁」之完整合法 JSON。
 務必確認數學單位正確：1 新台幣億元 = 100,000,000 元 = 10,000 萬元（例：1,000 人 × 年藥費 35 萬元 = 3.5 億元）。
 ${targetPatientsHint}
-
+${nhiCsvBlock}
 === 調研摘要 ===
-${compactResearch.slice(0, 1800)}
+${compactResearch.slice(0, 1600)}
 
 === 即時 ClinicalTrials.gov 查詢結果 ===
 ${compactTrials}
@@ -585,8 +614,25 @@ ${schemaPartB}`;
       deckData.clinicalPipeline.publications = publications.slice(0, 4);
     }
 
-    // Merge verified live sources (uploaded PDFs + grounded URLs + ClinicalTrials + PubMed)
+    // If user uploaded actual NHIA Open Data CSVs, always preserve deterministic exact numbers on Slide 7
+    if (nhiBenchmark) {
+      if (!deckData.marketSizing) deckData.marketSizing = {};
+      deckData.marketSizing.nhiClaimsBenchmark = {
+        ...nhiBenchmark,
+        triangulationNote:
+          deckData.marketSizing.nhiClaimsBenchmark?.triangulationNote || nhiBenchmark.triangulationNote
+      };
+    }
+
+    // Merge verified live sources (uploaded PDFs + NHIA CSVs + grounded URLs + ClinicalTrials + PubMed)
     const combinedSources = [
+      ...(nhiBenchmark
+        ? (nhiBenchmark.filesUsed || []).map((desc) => ({
+            type: 'NHIA Open Data CSV',
+            title: `健保署開放資料實測：${desc}`,
+            url: 'https://info.nhi.gov.tw/IODE0000/IODE0100S01.aspx'
+          }))
+        : []),
       ...processedPdfs.map((p) => ({
         type: 'Uploaded HTA PDF',
         title: `使用者上傳 HTA 報告：${p.name}`,

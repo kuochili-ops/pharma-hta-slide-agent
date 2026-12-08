@@ -49,6 +49,7 @@
 
   const state = {
     pdfFiles: [],
+    nhiCsvFiles: [],
     currentDeck: null,
     slides: [],
     currentIndex: 0,
@@ -64,6 +65,9 @@
     dropZone: $('dropZone'),
     pdfInput: $('pdfInput'),
     fileList: $('fileList'),
+    csvDropZone: $('csvDropZone'),
+    csvInput: $('csvInput'),
+    csvFileList: $('csvFileList'),
     srcHta: $('srcHta'),
     srcGuidelines: $('srcGuidelines'),
     srcTrials: $('srcTrials'),
@@ -274,6 +278,60 @@
     });
   }
 
+  // ---------- NHIA Open Data CSV Drag & Drop ----------
+  function renderCsvFileList() {
+    els.csvFileList.innerHTML = '';
+    state.nhiCsvFiles.forEach((file, idx) => {
+      const li = document.createElement('li');
+      li.className = 'file-item';
+      li.innerHTML = `
+        <span class="file-item-name" title="${file.name}">📊 ${file.name}</span>
+        <span class="file-item-meta">${(file.size / 1024 / 1024).toFixed(2)} MB</span>
+        <button type="button" class="file-remove" data-idx="${idx}" title="移除">✕</button>`;
+      li.querySelector('.file-remove').addEventListener('click', () => {
+        state.nhiCsvFiles.splice(idx, 1);
+        renderCsvFileList();
+      });
+      els.csvFileList.appendChild(li);
+    });
+  }
+
+  function addCsvFiles(fileList) {
+    const incoming = Array.from(fileList || []).filter(
+      (f) => f.name.toLowerCase().endsWith('.csv') || f.type === 'text/csv'
+    );
+    if (incoming.length === 0) {
+      showToast('請上傳健保署開放資料 CSV 檔案（用藥品項檔或藥品申報量檔）');
+      return;
+    }
+    state.nhiCsvFiles.push(...incoming);
+    renderCsvFileList();
+  }
+
+  function initCsvDropZone() {
+    els.csvDropZone.addEventListener('click', () => els.csvInput.click());
+    els.csvDropZone.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        els.csvInput.click();
+      }
+    });
+    els.csvInput.addEventListener('change', (e) => {
+      addCsvFiles(e.target.files);
+      els.csvInput.value = '';
+    });
+    els.csvDropZone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      els.csvDropZone.classList.add('dragover');
+    });
+    els.csvDropZone.addEventListener('dragleave', () => els.csvDropZone.classList.remove('dragover'));
+    els.csvDropZone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      els.csvDropZone.classList.remove('dragover');
+      addCsvFiles(e.dataTransfer.files);
+    });
+  }
+
   // ---------- Progress Helpers ----------
   function resetProgress(drugName) {
     els.progressTitle.textContent = `正在為「${drugName}」進行台灣 HTA 與市場評估...`;
@@ -398,6 +456,7 @@
         drugName,
         indication,
         pdfFiles: state.pdfFiles,
+        nhiCsvFiles: state.nhiCsvFiles,
         sourcesConfig: {
           hta: els.srcHta.checked,
           guidelines: els.srcGuidelines.checked,
@@ -457,6 +516,7 @@
     initSettings();
     initChips();
     initDropZone();
+    initCsvDropZone();
 
     els.form.addEventListener('submit', handleGenerate);
     els.btnLoadDemo.addEventListener('click', () => {

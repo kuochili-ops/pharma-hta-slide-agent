@@ -406,12 +406,15 @@ window.PptxExporter = (function () {
       if (cp.notes) s.addNotes(cp.notes);
     }
 
-    // ==================== SLIDE 7: MARKET SIZING & 5-YEAR FORECAST ====================
+    // ==================== SLIDE 7: MARKET SIZING & NHIA CLAIMS TRIANGULATION ====================
     {
       const s = pptx.addSlide();
-      addChrome(s, '06 / MARKET SIZING & 5-YEAR FORECAST', '台灣預估市場規模與 5 年財務預測', meta, 7);
+      addChrome(s, '06 / MARKET SIZING & NHIA TRIANGULATION', '台灣市場規模預測與健保實際申報／歷年藥價比對', meta, 7);
       const ms = deck.marketSizing || {};
       const fc = ms.forecast || [];
+      const bench = ms.nhiClaimsBenchmark || null;
+      const claims = bench?.yearlyClaims || [];
+      const prices = bench?.priceHistory || [];
 
       if (fc.length > 0) {
         const chartData = [
@@ -428,7 +431,7 @@ window.PptxExporter = (function () {
         ];
 
         s.addChart(pptx.ChartType.bar, chartData, {
-          x: 0.45, y: 1.2, w: 7.7, h: 4.5,
+          x: 0.45, y: 1.18, w: 7.55, h: 4.45,
           barDir: 'col',
           barGrouping: 'stacked',
           chartColors: [C.teal, C.sky],
@@ -446,26 +449,68 @@ window.PptxExporter = (function () {
         });
       }
 
-      // Bottom BIA Comparison Box
-      s.addShape('roundRect', { x: 0.45, y: 5.82, w: 7.7, h: 1.05, fill: { color: C.tealSoft }, line: { color: C.tealBorder, pt: 1 } });
+      // Bottom Triangulation / BIA Comparison Box
+      s.addShape('roundRect', { x: 0.45, y: 5.75, w: 7.55, h: 1.12, fill: { color: C.tealSoft }, line: { color: C.tealBorder, pt: 1 } });
       s.addText(
         [
-          { text: 'CDE HTA 財務衝擊分析 (BIA) 對照驗證：', options: { bold: true, color: C.tealDark } },
-          { text: ms.biaComparison || '', options: { color: C.navy } }
+          { text: '三方交叉驗證 (Top-Down 申報 / Bottom-Up / CDE BIA)：', options: { bold: true, color: C.tealDark } },
+          { text: bench?.triangulationNote || ms.biaComparison || '', options: { color: C.navy } }
         ],
-        { x: 0.62, y: 5.9, w: 7.35, h: 0.88, fontFace: FONT, fontSize: 9.2, valign: 'middle' }
+        { x: 0.62, y: 5.82, w: 7.22, h: 0.98, fontFace: FONT, fontSize: 8.8, valign: 'middle' }
       );
 
-      // Right Card: Bottom-Up Formula & Assumptions
-      s.addShape('roundRect', { x: 8.35, y: 1.2, w: 4.53, h: 5.67, fill: { color: C.bgCard }, line: { color: C.border, pt: 0.75 } });
-      s.addText('Bottom-Up 推估模型與核心假設', { x: 8.55, y: 1.35, w: 4.13, h: 0.32, fontFace: FONT, fontSize: 11.5, bold: true, color: C.navy });
+      // Right Card: Top-Down NHIA Claims & Price Table + Bottom-Up Assumptions
+      s.addShape('roundRect', { x: 8.2, y: 1.18, w: 4.68, h: 5.69, fill: { color: C.bgCard }, line: { color: C.border, pt: 0.75 } });
+      s.addText('Top-Down 健保歷年申報量 × 給付藥價', { x: 8.38, y: 1.3, w: 4.32, h: 0.28, fontFace: FONT, fontSize: 10.5, bold: true, color: C.navy });
 
-      s.addShape('roundRect', { x: 8.55, y: 1.78, w: 4.13, h: 1.05, fill: { color: C.white }, line: { color: C.border, pt: 0.6 } });
-      s.addText(ms.formula || '', { x: 8.68, y: 1.85, w: 3.87, h: 0.9, fontFace: FONT, fontSize: 9.2, bold: true, color: C.navy, valign: 'middle' });
+      let nextY = 1.64;
+      if (claims.length > 0) {
+        const cRows = [
+          [
+            { text: '年度', options: { bold: true, color: C.white, fill: { color: C.navy } } },
+            { text: '醫令申報量', options: { bold: true, color: C.white, fill: { color: C.navy } } },
+            { text: '加權價', options: { bold: true, color: C.white, fill: { color: C.navy } } },
+            { text: '表面額(億)', options: { bold: true, color: C.white, fill: { color: C.navy } } }
+          ]
+        ];
+        claims.slice(-4).forEach((c) => {
+          cRows.push([
+            { text: String(c.year || ''), options: { bold: true } },
+            { text: Number(c.volume || 0).toLocaleString('en-US') },
+            { text: `$${Number(c.avgPrice || 0).toLocaleString('en-US')}` },
+            { text: String(c.grossRevenueTwd100M ?? ''), options: { bold: true, color: C.tealDark } }
+          ]);
+        });
+        s.addTable(cRows, {
+          x: 8.38, y: nextY, w: 4.32,
+          colW: [0.75, 1.35, 1.07, 1.15],
+          fontFace: FONT, fontSize: 8.2, color: C.slate,
+          border: { pt: 0.5, color: 'E2E8F0' },
+          margin: [3, 4, 3, 4]
+        });
+        nextY += 1.55;
+      }
+
+      if (prices.length > 0) {
+        const pLine = prices
+          .slice(0, 2)
+          .map((p) => `${p.spec || p.code}: $${p.startPrice}→$${p.latestPrice} (${p.changePct})`)
+          .join('\n');
+        s.addShape('roundRect', { x: 8.38, y: nextY, w: 4.32, h: 0.65, fill: { color: 'FFFBEB' }, line: { color: 'FDE68A', pt: 0.75 } });
+        s.addText(`歷年藥價調整：\n${pLine}`, { x: 8.48, y: nextY + 0.04, w: 4.12, h: 0.58, fontFace: FONT, fontSize: 7.8, color: 'B45309', valign: 'middle' });
+        nextY += 0.75;
+      }
+
+      s.addText('Bottom-Up 推估公式與核心假設', { x: 8.38, y: nextY, w: 4.32, h: 0.26, fontFace: FONT, fontSize: 10, bold: true, color: C.navy });
+      nextY += 0.28;
+
+      s.addShape('roundRect', { x: 8.38, y: nextY, w: 4.32, h: 0.62, fill: { color: C.white }, line: { color: C.border, pt: 0.6 } });
+      s.addText(ms.formula || '', { x: 8.48, y: nextY + 0.04, w: 4.12, h: 0.54, fontFace: FONT, fontSize: 8.2, bold: true, color: C.navy, valign: 'middle' });
+      nextY += 0.7;
 
       s.addText(
-        (ms.assumptions || []).map((a) => ({ text: a, options: { bullet: true, fontSize: 9.5, color: C.slate, breakLine: true, paraSpaceAfter: 8 } })),
-        { x: 8.55, y: 3.0, w: 4.13, h: 3.7, fontFace: FONT, valign: 'top' }
+        (ms.assumptions || []).slice(0, 3).map((a) => ({ text: a, options: { bullet: true, fontSize: 8.4, color: C.slate, breakLine: true, paraSpaceAfter: 4 } })),
+        { x: 8.38, y: nextY, w: 4.32, h: Math.max(1.2, 6.75 - nextY), fontFace: FONT, valign: 'top' }
       );
 
       if (ms.notes) s.addNotes(ms.notes);

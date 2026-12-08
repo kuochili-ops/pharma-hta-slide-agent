@@ -13,12 +13,13 @@
   <!-- PDF.js for client-side HTA PDF text extraction (enables free text LLMs like Groq/OpenRouter to read HTA PDFs) -->
   <script defer src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
   <!-- Application modules (classic script order works on both file:// and http://) -->
-  <script defer src="js/demo-data.js?v=5"></script>
-  <script defer src="js/research-tools.js?v=5"></script>
-  <script defer src="js/agent-engine.js?v=5"></script>
-  <script defer src="js/slide-renderer.js?v=5"></script>
-  <script defer src="js/pptx-exporter.js?v=5"></script>
-  <script defer src="js/app.js?v=5"></script>
+  <script defer src="js/demo-data.js?v=6"></script>
+  <script defer src="js/nhi-data-analyzer.js?v=6"></script>
+  <script defer src="js/research-tools.js?v=6"></script>
+  <script defer src="js/agent-engine.js?v=6"></script>
+  <script defer src="js/slide-renderer.js?v=6"></script>
+  <script defer src="js/pptx-exporter.js?v=6"></script>
+  <script defer src="js/app.js?v=6"></script>
 </head>
 <body>
   <div class="app-shell">
@@ -106,6 +107,24 @@
               </div>
             </div>
             <ul id="fileList" class="file-list"></ul>
+          </section>
+
+          <section class="panel-section">
+            <div class="section-header-row">
+              <h2 class="section-label">2B. 健保申報量 &amp; 歷年藥價 CSV</h2>
+              <div class="hta-links">
+                <a href="https://info.nhi.gov.tw/IODE0000/IODE0100S01.aspx" target="_blank" rel="noopener">健保開放資料 ↗</a>
+              </div>
+            </div>
+            <div id="csvDropZone" class="drop-zone" tabindex="0">
+              <input type="file" id="csvInput" accept=".csv,text/csv" multiple hidden />
+              <div class="drop-zone-icon">📈</div>
+              <div class="drop-zone-text">
+                <strong>匯入健保「用藥品項」與「申報量」CSV</strong>
+                <span>自動支援 Big5/UTF-8，算出歷年藥價調降與 Top-Down 健保實際申報總額</span>
+              </div>
+            </div>
+            <ul id="csvFileList" class="file-list"></ul>
           </section>
 
           <section class="panel-section">

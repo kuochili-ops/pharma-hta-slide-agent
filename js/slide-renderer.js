@@ -404,33 +404,78 @@ window.SlideRenderer = (function () {
         }
       },
 
-      // 7. Market Sizing & 5-Year Forecast
+      // 7. Market Sizing & 5-Year Forecast + NHIA Claims & Price Triangulation
       {
         id: 'sizing',
-        shortTitle: '市場規模與預測',
+        shortTitle: '市場規模與健保驗證',
         notes: deck.marketSizing?.notes || '',
         render: () => {
           const ms = deck.marketSizing || {};
+          const bench = ms.nhiClaimsBenchmark || null;
+          const claims = bench?.yearlyClaims || [];
+          const prices = bench?.priceHistory || [];
+          const priceSummary = prices.length
+            ? prices
+                .slice(0, 2)
+                .map((p) => `${esc(p.spec || p.code)}: NT$${fmtNum(p.startPrice)}→${fmtNum(p.latestPrice)} (${esc(p.changePct)})`)
+                .join(' ｜ ')
+            : '';
+
           return `
-            ${buildHeader('06 / MARKET SIZING & 5-YEAR FORECAST', '台灣預估市場規模與 5 年財務預測', ms.currency || 'NT$ 億元')}
+            ${buildHeader('06 / MARKET SIZING & NHIA TRIANGULATION', '台灣市場規模預測與健保實際申報／歷年藥價比對', ms.currency || 'NT$ 億元')}
             <div class="sl-body">
               <div class="sl-grid-65-35">
                 <div class="sl-card">
-                  <h3><span class="sl-pill">5 年營收與病患數預測</span> 健保給付 vs. 自費市場 (${esc(ms.currency || 'NT$ 億元')})</h3>
-                  <div style="flex:1;display:flex;align-items:center;justify-content:center;">
+                  <h3><span class="sl-pill">5 年 Bottom-Up 預測</span> 健保給付 vs. 自費市場 (${esc(ms.currency || 'NT$ 億元')})</h3>
+                  <div style="flex:1;display:flex;align-items:center;justify-content:center;min-height:175px;">
                     ${buildMarketChartSvg(ms.forecast)}
                   </div>
-                  <div style="font-size:10.5px;color:#0f766e;background:#f0fdfa;padding:7px 10px;border-radius:6px;border:1px solid #99f6e4;">
-                    <strong>CDE HTA BIA 對照驗證：</strong>${esc(ms.biaComparison || '')}
+                  <div style="font-size:10px;color:#0f766e;background:#f0fdfa;padding:6px 9px;border-radius:6px;border:1px solid #99f6e4;line-height:1.4;">
+                    <strong>三方驗證 (Top-Down 申報 / Bottom-Up / HTA BIA)：</strong>${esc(bench?.triangulationNote || ms.biaComparison || '')}
                   </div>
                 </div>
-                <div class="sl-card">
-                  <h3><span class="sl-pill blue">Bottom-Up 模型</span> 計算公式與核心假設</h3>
-                  <div style="font-size:10.5px;background:#fff;border:1px solid #e2e8f0;padding:8px;border-radius:6px;margin-bottom:8px;color:#0f172a;font-weight:600;">
+                <div class="sl-card" style="gap:7px;">
+                  <h3><span class="sl-pill blue">Top-Down 健保實測</span> 歷年申報量 × 給付藥價</h3>
+                  ${
+                    claims.length > 0
+                      ? `<table class="sl-table" style="font-size:9.8px;">
+                          <thead>
+                            <tr>
+                              <th>年度</th>
+                              <th>醫令申報量</th>
+                              <th>加權健保價</th>
+                              <th>表面總額(億)</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            ${claims
+                              .slice(-4)
+                              .map(
+                                (c) => `
+                              <tr>
+                                <td><strong>${esc(c.year)}</strong></td>
+                                <td>${fmtNum(c.volume)}</td>
+                                <td>$${fmtNum(c.avgPrice)}</td>
+                                <td><strong>${esc(c.grossRevenueTwd100M)}</strong></td>
+                              </tr>`
+                              )
+                              .join('')}
+                          </tbody>
+                        </table>`
+                      : `<div style="font-size:10px;color:#64748b;background:#fff;padding:6px 8px;border-radius:5px;border:1px dashed #cbd5e1;">未匯入健保署 CSV（可於左側匯入「用藥品項＋申報量」CSV 自動計算實測值）</div>`
+                  }
+                  ${
+                    priceSummary
+                      ? `<div style="font-size:9.5px;color:#b45309;background:#fffbeb;padding:5px 7px;border-radius:5px;border:1px solid #fde68a;">
+                          <strong>歷年藥價調整：</strong>${priceSummary}
+                        </div>`
+                      : ''
+                  }
+                  <div style="font-size:9.8px;background:#fff;border:1px solid #e2e8f0;padding:6px 8px;border-radius:6px;color:#0f172a;font-weight:600;">
                     ${esc(ms.formula || '')}
                   </div>
-                  <ul style="font-size:10.5px;">
-                    ${(ms.assumptions || []).map((a) => `<li>${esc(a)}</li>`).join('')}
+                  <ul style="font-size:9.6px;line-height:1.4;">
+                    ${(ms.assumptions || []).slice(0, 3).map((a) => `<li>${esc(a)}</li>`).join('')}
                   </ul>
                 </div>
               </div>
