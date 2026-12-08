@@ -3,6 +3,7 @@
  */
 (function () {
   const STORAGE_KEY_PROVIDER = 'pharma_hta_provider';
+  const STORAGE_KEY_LOCAL_URL = 'pharma_hta_local_url';
   const STORAGE_KEY_API_PREFIX = 'pharma_hta_api_key_';
   const STORAGE_KEY_MODEL_PREFIX = 'pharma_hta_model_';
 
@@ -12,8 +13,9 @@
       link: 'https://console.groq.com/keys',
       placeholder: 'gsk_...',
       models: [
-        { value: 'llama-3.3-70b-versatile', label: 'Llama 3.3 70B Versatile（免費推薦・分析品質高）' },
-        { value: 'llama-3.1-8b-instant', label: 'Llama 3.1 8B Instant（極速・超高免費額度）' }
+        { value: 'llama-3.3-70b-versatile', label: 'llama-3.3-70b-versatile（推薦）' },
+        { value: 'meta-llama/llama-4-scout-17b-16e-instruct', label: 'llama-4-scout-17b-16e-instruct' },
+        { value: 'qwen/qwen3-32b', label: 'qwen3-32b（中文佳）' }
       ]
     },
     openrouter: {
@@ -21,9 +23,16 @@
       link: 'https://openrouter.ai/keys',
       placeholder: 'sk-or-v1-...',
       models: [
-        { value: 'openrouter/free', label: 'OpenRouter Free Auto（自動選用可用免費大模型）' },
-        { value: 'meta-llama/llama-3.3-70b-instruct:free', label: 'Llama 3.3 70B Instruct (Free)' },
-        { value: 'google/gemma-3-27b-it:free', label: 'Gemma 3 27B IT (Free)' }
+        { value: 'openrouter/free', label: 'openrouter/free（自動路由可用免費模型）' }
+      ]
+    },
+    local: {
+      label: '本機模型（無需 API Key）',
+      link: 'https://ollama.com/',
+      placeholder: '',
+      models: [
+        { value: 'qwen2.5:7b', label: 'qwen2.5:7b（請按「偵測可用模型」讀取本機清單）' },
+        { value: 'llama3.1:8b', label: 'llama3.1:8b' }
       ]
     },
     gemini: {
@@ -31,9 +40,9 @@
       link: 'https://aistudio.google.com/apikey',
       placeholder: 'AIza...',
       models: [
-        { value: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash（支援 Search Grounding 與原生 PDF）' },
-        { value: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite（極速）' },
-        { value: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash（最新）' }
+        { value: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash' },
+        { value: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite' },
+        { value: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash' }
       ]
     }
   };
@@ -60,10 +69,14 @@
     srcTrials: $('srcTrials'),
     srcPubmed: $('srcPubmed'),
     providerSelect: $('providerSelect'),
+    localUrlGroup: $('localUrlGroup'),
+    localUrlInput: $('localUrlInput'),
+    apiKeyGroup: $('apiKeyGroup'),
     apiKeyLabel: $('apiKeyLabel'),
     apiKeyLink: $('apiKeyLink'),
     apiKeyInput: $('apiKeyInput'),
     btnToggleKey: $('btnToggleKey'),
+    btnRefreshModels: $('btnRefreshModels'),
     modelSelect: $('modelSelect'),
     btnGenerate: $('btnGenerate'),
     btnLoadDemo: $('btnLoadDemo'),
@@ -107,9 +120,50 @@
     els.deckView.classList.toggle('hidden', viewName !== 'deck');
   }
 
+  function populateModelOptions(models, provider) {
+    if (!models || models.length === 0) return;
+    els.modelSelect.innerHTML = models
+      .map((m) => `<option value="${m.value}">${m.label}</option>`)
+      .join('');
+    const savedModel = localStorage.getItem(STORAGE_KEY_MODEL_PREFIX + provider);
+    if (savedModel && models.some((m) => m.value === savedModel)) {
+      els.modelSelect.value = savedModel;
+    } else {
+      els.modelSelect.value = models[0].value;
+    }
+  }
+
+  async function refreshModels(silent = false) {
+    const provider = els.providerSelect.value;
+    const apiKey = els.apiKeyInput.value.trim();
+    const localBaseUrl = els.localUrlInput.value.trim();
+    if ((provider === 'groq' || provider === 'gemini') && !apiKey) {
+      if (!silent) showToast('請先貼上 API Key 再偵測可用模型');
+      return;
+    }
+    try {
+      els.btnRefreshModels.textContent = '偵測中...';
+      const list = await window.AgentEngine.listAvailableModels({ provider, apiKey, localBaseUrl });
+      if (list.length > 0) {
+        populateModelOptions(list, provider);
+        if (!silent) showToast(`✅ 已偵測到 ${list.length} 個可用模型`);
+      } else if (!silent) {
+        showToast('未偵測到可用模型，請確認金鑰或本機服務已啟動');
+      }
+    } catch (err) {
+      if (!silent) showToast(`偵測失敗：${err.message}`);
+    } finally {
+      els.btnRefreshModels.textContent = '🔄 偵測可用模型';
+    }
+  }
+
   // ---------- Local Storage for Provider, API Key & Model ----------
   function applyProviderUI(provider) {
     const cfg = PROVIDER_CONFIG[provider] || PROVIDER_CONFIG.groq;
+    const isLocal = provider === 'local';
+    els.localUrlGroup.classList.toggle('hidden', !isLocal);
+    els.apiKeyGroup.classList.toggle('hidden', isLocal);
+
     els.apiKeyLabel.textContent = cfg.label;
     els.apiKeyLink.href = cfg.link;
     els.apiKeyInput.placeholder = cfg.placeholder;
@@ -117,19 +171,17 @@
       localStorage.getItem(STORAGE_KEY_API_PREFIX + provider) ||
       (provider === 'gemini' ? localStorage.getItem('pharma_hta_gemini_api_key') || '' : '');
 
-    els.modelSelect.innerHTML = cfg.models
-      .map((m) => `<option value="${m.value}">${m.label}</option>`)
-      .join('');
-
-    const savedModel = localStorage.getItem(STORAGE_KEY_MODEL_PREFIX + provider);
-    if (savedModel && cfg.models.some((m) => m.value === savedModel)) {
-      els.modelSelect.value = savedModel;
-    } else {
-      els.modelSelect.value = cfg.models[0].value;
+    populateModelOptions(cfg.models, provider);
+    // Auto-detect live models silently if key is present or provider is openrouter/local
+    if (provider === 'openrouter' || provider === 'local' || els.apiKeyInput.value.trim()) {
+      refreshModels(true);
     }
   }
 
   function initSettings() {
+    const savedLocalUrl = localStorage.getItem(STORAGE_KEY_LOCAL_URL);
+    if (savedLocalUrl) els.localUrlInput.value = savedLocalUrl;
+
     const savedProvider = localStorage.getItem(STORAGE_KEY_PROVIDER);
     if (savedProvider && PROVIDER_CONFIG[savedProvider]) {
       els.providerSelect.value = savedProvider;
@@ -141,9 +193,15 @@
       localStorage.setItem(STORAGE_KEY_PROVIDER, p);
       applyProviderUI(p);
     });
+    els.localUrlInput.addEventListener('change', () => {
+      localStorage.setItem(STORAGE_KEY_LOCAL_URL, els.localUrlInput.value.trim());
+      refreshModels(true);
+    });
     els.apiKeyInput.addEventListener('change', () => {
       localStorage.setItem(STORAGE_KEY_API_PREFIX + els.providerSelect.value, els.apiKeyInput.value.trim());
+      refreshModels(true);
     });
+    els.btnRefreshModels.addEventListener('click', () => refreshModels(false));
     els.modelSelect.addEventListener('change', () => {
       localStorage.setItem(STORAGE_KEY_MODEL_PREFIX + els.providerSelect.value, els.modelSelect.value);
     });
@@ -308,6 +366,7 @@
     const drugName = els.drugInput.value.trim();
     const indication = els.indicationInput.value.trim();
     const provider = els.providerSelect.value;
+    const localBaseUrl = els.localUrlInput.value.trim();
     const apiKey = els.apiKeyInput.value.trim();
     const model = els.modelSelect.value;
 
@@ -315,14 +374,18 @@
       showToast('請先輸入目標藥品或成分名稱');
       return;
     }
-    if (!apiKey) {
-      showToast('請輸入免費 API Key（Groq / OpenRouter 免綁卡），或點擊「載入範例簡報」');
+    if (provider !== 'local' && !apiKey) {
+      showToast('請輸入免費 API Key（Groq / OpenRouter 免綁卡），或切換至「本機模型」');
       els.apiKeyInput.focus();
       return;
     }
 
     localStorage.setItem(STORAGE_KEY_PROVIDER, provider);
-    localStorage.setItem(STORAGE_KEY_API_PREFIX + provider, apiKey);
+    if (provider === 'local') {
+      localStorage.setItem(STORAGE_KEY_LOCAL_URL, localBaseUrl);
+    } else {
+      localStorage.setItem(STORAGE_KEY_API_PREFIX + provider, apiKey);
+    }
     localStorage.setItem(STORAGE_KEY_MODEL_PREFIX + provider, model);
 
     state.isRunning = true;
@@ -342,6 +405,7 @@
           pubmed: els.srcPubmed.checked
         },
         provider,
+        localBaseUrl,
         apiKey,
         model,
         onStep: updateStep,

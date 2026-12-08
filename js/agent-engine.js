@@ -22,13 +22,12 @@ window.AgentEngine = (function () {
       body.response_format = { type: 'json_object' };
     }
 
+    const headers = { 'Content-Type': 'application/json', ...extraHeaders };
+    if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+
     const res = await fetch(endpoint, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
-        ...extraHeaders
-      },
+      headers,
       body: JSON.stringify(body)
     });
 
@@ -175,6 +174,66 @@ window.AgentEngine = (function () {
   }
 
   /**
+   * Dynamically fetch available models from Groq / OpenRouter / Local (Ollama/LM Studio) / Gemini
+   */
+  async function listAvailableModels({ provider, apiKey, localBaseUrl }) {
+    if (provider === 'groq') {
+      if (!apiKey) return [];
+      const res = await fetch('https://api.groq.com/openai/v1/models', {
+        headers: { Authorization: `Bearer ${apiKey}` }
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      return (data.data || [])
+        .map((m) => m.id)
+        .filter((id) => !/whisper|tts|guard|safeguard|prompt-guard|orpheus/i.test(id))
+        .sort((a, b) => {
+          const score = (x) => (/70b|llama-4|qwen|deepseek|gpt-oss/i.test(x) ? 0 : 1);
+          return score(a) - score(b) || a.localeCompare(b);
+        })
+        .map((id) => ({ value: id, label: `${id}（Groq 即時可用）` }));
+    }
+
+    if (provider === 'openrouter') {
+      const res = await fetch('https://openrouter.ai/api/v1/models');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      const freeModels = (data.data || [])
+        .filter((m) => String(m.id).endsWith(':free') || (m.pricing && Number(m.pricing.prompt) === 0 && Number(m.pricing.completion) === 0))
+        .slice(0, 25)
+        .map((m) => ({ value: m.id, label: `${m.name || m.id} (Free)` }));
+      return [{ value: 'openrouter/free', label: 'openrouter/free（自動路由可用免費模型）' }, ...freeModels];
+    }
+
+    if (provider === 'local') {
+      const base = (localBaseUrl || 'http://localhost:11434/v1').replace(/\/+$/, '');
+      const res = await fetch(`${base}/models`);
+      if (!res.ok) throw new Error(`無法連線至 ${base}/models (HTTP ${res.status})`);
+      const data = await res.json();
+      const list = (data.data || data.models || []).map((m) => {
+        const id = m.id || m.name;
+        return { value: id, label: `${id}（本機模型）` };
+      });
+      return list;
+    }
+
+    if (provider === 'gemini') {
+      if (!apiKey) return [];
+      const res = await fetch(`${GEMINI_API_BASE}?key=${encodeURIComponent(apiKey)}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      return (data.models || [])
+        .filter((m) => (m.supportedGenerationMethods || []).includes('generateContent') && /gemini/i.test(m.name))
+        .map((m) => {
+          const id = m.name.replace(/^models\//, '');
+          return { value: id, label: `${m.displayName || id} (${id})` };
+        });
+    }
+
+    return [];
+  }
+
+  /**
    * Main Agent Execution Pipeline
    */
   async function run({
@@ -183,13 +242,14 @@ window.AgentEngine = (function () {
     pdfFiles = [],
     sourcesConfig = { hta: true, guidelines: true, trials: true, pubmed: true },
     provider = 'groq',
+    localBaseUrl = 'http://localhost:11434/v1',
     apiKey,
     model = 'llama-3.3-70b-versatile',
     onStep = () => {},
     onLog = () => {}
   }) {
-    if (!apiKey) {
-      throw new Error('請先在左側輸入 API Key（Groq / OpenRouter 皆可免費申請且免綁卡），或點擊「載入範例簡報」體驗。');
+    if (provider !== 'local' && !apiKey) {
+      throw new Error('請先在左側輸入 API Key（Groq / OpenRouter 皆可免費申請且免綁卡），或切換至「本機模型 (Ollama)」。');
     }
 
     // ---------- STAGE 1: ClinicalTrials + PubMed + PDF Parsing ----------
@@ -274,14 +334,19 @@ window.AgentEngine = (function () {
         onLog
       });
     } else {
-      const endpoint = provider === 'groq' ? GROQ_ENDPOINT : OPENROUTER_ENDPOINT;
+      const endpoint =
+        provider === 'groq'
+          ? GROQ_ENDPOINT
+          : provider === 'openrouter'
+          ? OPENROUTER_ENDPOINT
+          : `${(localBaseUrl || 'http://localhost:11434/v1').replace(/\/+$/, '')}/chat/completions`;
       const extraHeaders =
         provider === 'openrouter'
           ? { 'HTTP-Referer': window.location.origin || 'https://kuochili-ops.github.io', 'X-Title': 'PharmaHTA AI' }
           : {};
       stage2Res = await callOpenAICompatible({
         endpoint,
-        apiKey,
+        apiKey: provider === 'local' ? '' : apiKey,
         model,
         systemInstruction: researchSystemPrompt,
         userPrompt: researchPromptText,
@@ -433,18 +498,23 @@ ${schemaGuide}`;
         onLog
       });
     } else {
-      const endpoint = provider === 'groq' ? GROQ_ENDPOINT : OPENROUTER_ENDPOINT;
+      const endpoint =
+        provider === 'groq'
+          ? GROQ_ENDPOINT
+          : provider === 'openrouter'
+          ? OPENROUTER_ENDPOINT
+          : `${(localBaseUrl || 'http://localhost:11434/v1').replace(/\/+$/, '')}/chat/completions`;
       const extraHeaders =
         provider === 'openrouter'
           ? { 'HTTP-Referer': window.location.origin || 'https://kuochili-ops.github.io', 'X-Title': 'PharmaHTA AI' }
           : {};
       stage3Res = await callOpenAICompatible({
         endpoint,
-        apiKey,
+        apiKey: provider === 'local' ? '' : apiKey,
         model,
         systemInstruction: stage3System,
         userPrompt: synthesisPrompt,
-        jsonMode: provider === 'groq', // OpenRouter free models occasionally reject response_format
+        jsonMode: provider === 'groq',
         extraHeaders
       });
     }
@@ -487,5 +557,5 @@ ${schemaGuide}`;
     return deckData;
   }
 
-  return { run };
+  return { run, listAvailableModels };
 })();
