@@ -22,23 +22,32 @@ window.ResearchTools = (function () {
    */
   async function fetchClinicalTrials(drugName, indication = '', log = () => {}) {
     const term = normalizeQueryTerm(drugName);
-    const params = new URLSearchParams({
-      'query.intr': term,
-      pageSize: '8',
-      format: 'json'
-    });
-    if (indication && /[a-zA-Z]/.test(indication)) {
-      params.set('query.cond', normalizeQueryTerm(indication));
-    }
+    const isPureEnglishCond = indication && /[a-zA-Z]/.test(indication) && !/[\u4e00-\u9fff]/.test(indication);
 
-    const url = `https://clinicaltrials.gov/api/v2/studies?${params.toString()}`;
-    log(`查詢 ClinicalTrials.gov API v2: ${term}...`);
-
-    try {
+    async function queryOnce(useCond) {
+      const params = new URLSearchParams({
+        'query.intr': term,
+        pageSize: '8',
+        format: 'json'
+      });
+      if (useCond && isPureEnglishCond) {
+        params.set('query.cond', normalizeQueryTerm(indication));
+      }
+      const url = `https://clinicaltrials.gov/api/v2/studies?${params.toString()}`;
       const res = await fetch(url);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-      const studies = (data.studies || []).map((s) => {
+      return data.studies || [];
+    }
+
+    log(`查詢 ClinicalTrials.gov API v2: ${term}...`);
+
+    try {
+      let rawStudies = await queryOnce(isPureEnglishCond);
+      if (rawStudies.length === 0 && isPureEnglishCond) {
+        rawStudies = await queryOnce(false);
+      }
+      const studies = rawStudies.map((s) => {
         const p = s.protocolSection || {};
         const idMod = p.identificationModule || {};
         const statusMod = p.statusModule || {};
@@ -73,7 +82,8 @@ window.ResearchTools = (function () {
    */
   async function fetchPubMedArticles(drugName, indication = '', log = () => {}) {
     const term = normalizeQueryTerm(drugName);
-    const query = indication && /[a-zA-Z]/.test(indication)
+    const isPureEnglishCond = indication && /[a-zA-Z]/.test(indication) && !/[\u4e00-\u9fff]/.test(indication);
+    const query = isPureEnglishCond
       ? `(${term}[Title/Abstract]) AND (${normalizeQueryTerm(indication)}[Title/Abstract])`
       : `(${term}[Title/Abstract]) AND (clinical trial[Publication Type] OR guideline[Publication Type] OR cost-effectiveness[Title/Abstract] OR Taiwan[Title/Abstract])`;
 

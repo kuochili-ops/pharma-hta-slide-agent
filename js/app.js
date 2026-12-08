@@ -80,8 +80,8 @@
     if (savedModel && validModels.includes(savedModel)) {
       els.modelSelect.value = savedModel;
     } else {
-      els.modelSelect.value = 'gemini-3.8-flash';
-      localStorage.setItem(STORAGE_KEY_MODEL, 'gemini-3.8-flash');
+      els.modelSelect.value = 'gemini-2.5-flash';
+      localStorage.setItem(STORAGE_KEY_MODEL, 'gemini-2.5-flash');
     }
 
     els.apiKeyInput.addEventListener('change', () => {

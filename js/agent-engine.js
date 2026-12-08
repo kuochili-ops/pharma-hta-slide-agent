@@ -39,7 +39,9 @@ window.AgentEngine = (function () {
         const errJson = await res.json();
         if (errJson?.error?.message) errMsg = `Gemini API 錯誤：${errJson.error.message}`;
       } catch (_) {}
-      throw new Error(errMsg);
+      const err = new Error(errMsg);
+      err.status = res.status;
+      throw err;
     }
 
     const data = await res.json();
@@ -65,6 +67,38 @@ window.AgentEngine = (function () {
       }));
 
     return { text, groundedSources };
+  }
+
+  const FALLBACK_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3.8-flash'];
+
+  async function callGeminiWithFallback({ apiKey, model, parts, systemInstruction, useSearch = false, jsonMode = false, onLog = () => {} }) {
+    const candidates = [model, ...FALLBACK_MODELS.filter((m) => m !== model)];
+    let lastError = null;
+
+    for (let i = 0; i < candidates.length; i++) {
+      const m = candidates[i];
+      // First attempt with requested useSearch; if 429/400 on grounding, retry same model without grounding
+      const searchModes = useSearch ? [true, false] : [false];
+      for (const trySearch of searchModes) {
+        try {
+          return await callGemini({ apiKey, model: m, parts, systemInstruction, useSearch: trySearch, jsonMode });
+        } catch (err) {
+          lastError = err;
+          const isQuotaOrUnavailable = err.status === 429 || err.status === 404 || /quota|rate|no longer available/i.test(err.message);
+          if (!isQuotaOrUnavailable) throw err;
+
+          if (trySearch) {
+            onLog(`${m} 啟用 Google Search Grounding 額度受限，改以標準模式重試...`, 'warn');
+          } else if (i < candidates.length - 1) {
+            onLog(`${m} 配額或可用性受限，自動切換備用模型 ${candidates[i + 1]} 重試...`, 'warn');
+          }
+        }
+      }
+    }
+
+    throw new Error(
+      `${lastError?.message || 'Gemini API 配額已達上限'}（提示：若您使用的是免費方案 API Key 且所有模型均回傳 429，請至 https://ai.dev/rate-limit 確認專案額度或綁定計費帳戶）`
+    );
   }
 
   function safeParseJson(rawText) {
@@ -107,7 +141,7 @@ window.AgentEngine = (function () {
     pdfFiles = [],
     sourcesConfig = { hta: true, guidelines: true, trials: true, pubmed: true },
     apiKey,
-    model = 'gemini-3.8-flash',
+    model = 'gemini-2.5-flash',
     onStep = () => {},
     onLog = () => {}
   }) {
@@ -176,13 +210,14 @@ window.AgentEngine = (function () {
     }
     stage2Parts.push({ text: researchPromptText });
 
-    const stage2Res = await callGemini({
+    const stage2Res = await callGeminiWithFallback({
       apiKey,
       model,
       parts: stage2Parts,
       systemInstruction: researchSystemPrompt,
       useSearch,
-      jsonMode: false
+      jsonMode: false,
+      onLog
     });
 
     onLog(
@@ -315,13 +350,14 @@ ${JSON.stringify(stage2Res.groundedSources.slice(0, 12), null, 2)}
 === 必須嚴格遵循之 JSON Schema ===
 ${schemaGuide}`;
 
-    const stage3Res = await callGemini({
+    const stage3Res = await callGeminiWithFallback({
       apiKey,
       model,
       parts: [{ text: synthesisPrompt }],
       systemInstruction: '你是一位頂尖醫藥商業策略顧問與資料結構化專家。你只輸出嚴格合法的 JSON 物件，且確保所有數值型態正確、陣列長度符合規範。',
       useSearch: false,
-      jsonMode: true
+      jsonMode: true,
+      onLog
     });
 
     const deckData = safeParseJson(stage3Res.text);
