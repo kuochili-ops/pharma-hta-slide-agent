@@ -9,7 +9,11 @@ window.AgentEngine = (function () {
   const GROQ_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
   const OPENROUTER_ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
 
-  async function callOpenAICompatible({ endpoint, apiKey, model, systemInstruction, userPrompt, jsonMode = false, extraHeaders = {} }) {
+  function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  async function callOpenAICompatible({ endpoint, apiKey, model, systemInstruction, userPrompt, jsonMode = false, extraHeaders = {}, onLog = () => {} }) {
     const body = {
       model,
       temperature: jsonMode ? 0.2 : 0.35,
@@ -25,27 +29,39 @@ window.AgentEngine = (function () {
     const headers = { 'Content-Type': 'application/json', ...extraHeaders };
     if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
 
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(body)
-    });
+    const maxAttempts = 3;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body)
+      });
 
-    if (!res.ok) {
+      if (res.ok) {
+        const data = await res.json();
+        const text = data?.choices?.[0]?.message?.content?.trim() || '';
+        if (!text) throw new Error('模型未回傳有效內容，請稍後重試。');
+        return { text, groundedSources: [] };
+      }
+
       let errMsg = `API 錯誤 (HTTP ${res.status})`;
       try {
         const errJson = await res.json();
         if (errJson?.error?.message) errMsg = `API 錯誤：${errJson.error.message}`;
       } catch (_) {}
+
+      if (res.status === 429 && attempt < maxAttempts) {
+        const match = errMsg.match(/try again in\s+([\d.]+)\s*s/i);
+        const waitSec = match ? Math.min(45, Math.ceil(parseFloat(match[1])) + 2) : 12;
+        onLog(`觸發免費方案每分鐘 Token 限速，自動等待 ${waitSec} 秒後重試（第 ${attempt}/${maxAttempts - 1} 次）...`, 'warn');
+        await sleep(waitSec * 1000);
+        continue;
+      }
+
       const err = new Error(errMsg);
       err.status = res.status;
       throw err;
     }
-
-    const data = await res.json();
-    const text = data?.choices?.[0]?.message?.content?.trim() || '';
-    if (!text) throw new Error('模型未回傳有效內容，請稍後重試。');
-    return { text, groundedSources: [] };
   }
 
   async function callGemini({ apiKey, model, parts, systemInstruction, useSearch = false, jsonMode = false }) {
@@ -351,7 +367,8 @@ window.AgentEngine = (function () {
         systemInstruction: researchSystemPrompt,
         userPrompt: researchPromptText,
         jsonMode: false,
-        extraHeaders
+        extraHeaders,
+        onLog
       });
     }
 
@@ -464,6 +481,26 @@ window.AgentEngine = (function () {
   ]
 }`;
 
+    const compactResearch =
+      provider === 'groq' && stage2Res.text.length > 4800
+        ? stage2Res.text.slice(0, 4800) + '\n...(已精簡以符合免費 TPM 額度)'
+        : stage2Res.text;
+
+    const compactTrials =
+      trials.length > 0
+        ? trials.slice(0, 6).map((t) => `${t.nctId} | ${t.phase} | ${t.status} | N=${t.enrollment} | ${t.sponsor} | ${t.title}`).join('\n')
+        : '（無直接回傳，請依調研報告補充代表性關鍵試驗）';
+
+    const compactPubs =
+      publications.length > 0
+        ? publications.slice(0, 5).map((p) => `PMID:${p.pmid} | ${p.journal} (${p.year}) | ${p.title}`).join('\n')
+        : '（無直接回傳，請依調研報告補充關鍵樞紐文獻）';
+
+    const compactGrounded =
+      stage2Res.groundedSources.length > 0
+        ? stage2Res.groundedSources.slice(0, 8).map((s) => `[${s.type}] ${s.title} (${s.url})`).join('\n')
+        : '（無）';
+
     const synthesisPrompt = `請根據以下調研資料、即時資料庫查詢結果，嚴格輸出符合指定 JSON Schema 的台灣醫藥市場評估簡報資料。
 要求：
 1. 全部使用專業繁體中文（保留英文藥名、臨床試驗縮寫與醫學術語如 mPFS, mOS, HR, ORR, MEA, BIA, ICER, 1L/2L）。
@@ -471,16 +508,16 @@ window.AgentEngine = (function () {
 3. 嚴格輸出合法 JSON，不要附加任何額外解釋文字。
 
 === 階段二：HTA 與台灣市場調研報告 ===
-${stage2Res.text}
+${compactResearch}
 
 === 即時 ClinicalTrials.gov 查詢結果 ===
-${trials.length > 0 ? JSON.stringify(trials, null, 2) : '（無直接回傳，請依調研報告補充代表性關鍵試驗）'}
+${compactTrials}
 
 === 即時 PubMed 文獻查詢結果 ===
-${publications.length > 0 ? JSON.stringify(publications, null, 2) : '（無直接回傳，請依調研報告補充關鍵樞紐文獻）'}
+${compactPubs}
 
 === Grounding 來源連結 ===
-${JSON.stringify(stage2Res.groundedSources.slice(0, 12), null, 2)}
+${compactGrounded}
 
 === 必須嚴格遵循之 JSON Schema ===
 ${schemaGuide}`;
@@ -515,7 +552,8 @@ ${schemaGuide}`;
         systemInstruction: stage3System,
         userPrompt: synthesisPrompt,
         jsonMode: provider === 'groq',
-        extraHeaders
+        extraHeaders,
+        onLog
       });
     }
 
