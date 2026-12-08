@@ -379,18 +379,18 @@ window.AgentEngine = (function () {
     );
     onStep('hta', 'done');
 
-    // ---------- STAGE 3: Structured 9-Slide JSON Synthesis ----------
+    // ---------- STAGE 3: Structured 9-Slide JSON Synthesis (Split 3A + 3B to prevent output truncation) ----------
     onStep('synthesis', 'active');
-    onLog(`建構量化病患漏斗、治療路徑與 5 年市場規模模型，輸出 9 頁簡報結構...`);
+    onLog(`建構第 1–5 頁（核心摘要、HTA 評估、病患漏斗、治療路徑、競品矩陣）...`);
 
-    const schemaGuide = `{
+    const schemaPartA = `{
   "meta": {
-    "drugName": "string (中英文藥名，例如 Osimertinib (Tagrisso / 泰格莎))",
+    "drugName": "string (中英文藥名)",
     "genericName": "string",
     "brandName": "string",
     "company": "string (原廠藥商)",
     "indication": "string (主要評估適應症，繁體中文)",
-    "moa": "string (作用機轉，簡明專業)",
+    "moa": "string (作用機轉)",
     "generatedAt": "${new Date().toISOString().slice(0, 10)}",
     "isDemo": false
   },
@@ -405,29 +405,29 @@ window.AgentEngine = (function () {
     "diseaseBurden": ["string (3-4 點台灣流行病學與未滿足醫療需求)"],
     "htaFindings": ["string (4 點 CDE HTA / 健保署評估重點：相對療效、經濟評估、BIA、給付現況)"],
     "intlHta": [
-      { "agency": "string (如 英國 NICE / 加拿大 CDA-AMC / 澳洲 PBAC / 台灣 NHIA)", "decision": "string", "scope": "string" }
+      { "agency": "string (英國 NICE / 加拿大 CDA-AMC / 澳洲 PBAC / 台灣 NHIA)", "decision": "string", "scope": "string" }
     ], // 4 筆
     "notes": "string"
   },
   "patientFunnel": {
     "unit": "人 / 年",
     "stages": [
-      { "stage": "string (如 1. 台灣年度新發/盛行總人數)", "count": 10000, "pctOfPrev": "100%", "pctOfTop": 100, "assumption": "string (簡短推估依據)" }
-    ], // 必須 5 到 6 層，count 為遞減正整數，pctOfTop 為 0-100 數字
-    "keyAssumptions": ["string (3 點漏斗模型核心假設與來源)"],
+      { "stage": "string (如 1. 台灣年度新發/盛行總人數)", "count": 10000, "pctOfPrev": "100%", "pctOfTop": 100, "assumption": "string" }
+    ], // 5 到 6 層，count 為遞減正整數，pctOfTop 為 0-100 數字
+    "keyAssumptions": ["string (3 點漏斗模型核心假設)"],
     "notes": "string"
   },
   "treatmentAlgorithm": {
     "guidelineRef": "string (參考指引與健保給付規定)",
     "columns": [
       {
-        "line": "string (如 Diagnostic / 1L / 2L / 3L+ 或 Early Stage)",
-        "title": "string (中文標題)",
-        "highlight": true, // 若目標藥品主要定位於此階段則為 true
+        "line": "string (Diagnostic / 1L / 2L / 3L+)",
+        "title": "string",
+        "highlight": true,
         "regimens": [
-          { "name": "string (方案名稱)", "detail": "string (療效/給付定位)", "isTarget": false }
+          { "name": "string", "detail": "string", "isTarget": false }
         ],
-        "note": "string (底部精簡評註)"
+        "note": "string"
       }
     ], // 必須剛好 4 欄
     "notes": "string"
@@ -438,16 +438,19 @@ window.AgentEngine = (function () {
         "drug": "string",
         "company": "string",
         "moa": "string",
-        "efficacy": "string (關鍵臨床數據)",
-        "safety": "string (主要副作用/耐受性)",
-        "nhiStatus": "string (台灣健保給付現況)",
-        "differentiation": "string (核心差異化)",
-        "isTarget": true // 第一筆為目標藥品設 true，其餘競品設 false
+        "efficacy": "string",
+        "safety": "string",
+        "nhiStatus": "string",
+        "differentiation": "string",
+        "isTarget": true
       }
-    ], // 4 到 5 筆（含目標藥品本身 + 3-4 個主要競品）
-    "strategicInsight": "string (2 句競爭態勢總結)",
+    ], // 4 筆（第 1 筆為目標藥品 isTarget:true，其餘 3 筆主要競品）
+    "strategicInsight": "string (必填，2 句競爭態勢總結)",
     "notes": "string"
-  },
+  }
+}`;
+
+    const schemaPartB = `{
   "clinicalPipeline": {
     "trials": [
       { "nctId": "string", "title": "string", "phase": "string", "status": "string", "sponsor": "string", "enrollment": "string" }
@@ -455,26 +458,26 @@ window.AgentEngine = (function () {
     "publications": [
       { "pmid": "string", "title": "string", "journal": "string", "year": "string" }
     ], // 3 到 4 筆（優先使用提供的 PubMed 真實資料）
-    "lcmSummary": "string (生命週期管理與競品管線威脅總結)",
+    "lcmSummary": "string (必填，生命週期管理與競品管線威脅總結)",
     "notes": "string"
   },
   "marketSizing": {
     "currency": "NT$ 億元 (TWD 100M)",
-    "formula": "string (Bottom-Up 推估公式)",
-    "assumptions": ["string (3 點藥價、DoT、市佔率與成長假設)"],
+    "formula": "string (Bottom-Up 推估公式，注意單位：1 億元 = 10,000 萬元；例如 1,000 人 × 年藥費 35 萬元 = 3.5 億元)",
+    "assumptions": ["string (3 點藥價、治療期間 DoT、市佔率與成長假設)"],
     "forecast": [
-      { "year": "Year 1 (2026)", "patients": 1000, "nhiRevenue": 10.5, "selfPayRevenue": 2.1, "totalRevenue": 12.6 }
-    ], // 必須剛好 5 年 (Year 1 ~ Year 5)，金額單位為「新台幣億元」，數值為數字且 totalRevenue = nhiRevenue + selfPayRevenue
-    "biaComparison": "string (對照 CDE HTA 財務衝擊分析 BIA 的合理性驗證)",
+      { "year": "Year 1 (2026)", "patients": 1000, "nhiRevenue": 3.5, "selfPayRevenue": 0.8, "totalRevenue": 4.3 }
+    ], // 必須剛好 5 年 (Year 1 ~ Year 5)，金額單位為「新台幣億元」純數字，且 totalRevenue = nhiRevenue + selfPayRevenue
+    "biaComparison": "string (必填，對照 CDE HTA 財務衝擊分析 BIA 的合理性驗證)",
     "notes": "string"
   },
   "strategyAndRisks": {
     "barriers": [
       { "title": "string", "detail": "string" }
-    ], // 3 筆
+    ], // 必須剛好 3 筆
     "recommendations": [
       { "pillar": "string (如 Market Access / Diagnostics / Medical & Commercial)", "action": "string" }
-    ], // 3 筆
+    ], // 必須剛好 3 筆
     "notes": "string"
   },
   "sources": [
@@ -484,58 +487,33 @@ window.AgentEngine = (function () {
 
     const compactResearch =
       provider === 'groq' && stage2Res.text.length > 2600
-        ? stage2Res.text.slice(0, 2600) + '\n...(已精簡以符合 Groq 免費 8,000 TPM 額度)'
+        ? stage2Res.text.slice(0, 2600) + '\n...(已精簡以符合 Groq 免費 TPM 額度)'
         : stage2Res.text;
 
     const compactTrials =
       trials.length > 0
-        ? trials.slice(0, 6).map((t) => `${t.nctId} | ${t.phase} | ${t.status} | N=${t.enrollment} | ${t.sponsor} | ${t.title}`).join('\n')
+        ? trials.slice(0, 5).map((t) => `${t.nctId} | ${t.phase} | ${t.status} | N=${t.enrollment} | ${t.sponsor} | ${t.title}`).join('\n')
         : '（無直接回傳，請依調研報告補充代表性關鍵試驗）';
 
     const compactPubs =
       publications.length > 0
-        ? publications.slice(0, 5).map((p) => `PMID:${p.pmid} | ${p.journal} (${p.year}) | ${p.title}`).join('\n')
+        ? publications.slice(0, 4).map((p) => `PMID:${p.pmid} | ${p.journal} (${p.year}) | ${p.title}`).join('\n')
         : '（無直接回傳，請依調研報告補充關鍵樞紐文獻）';
 
-    const compactGrounded =
-      stage2Res.groundedSources.length > 0
-        ? stage2Res.groundedSources.slice(0, 8).map((s) => `[${s.type}] ${s.title} (${s.url})`).join('\n')
-        : '（無）';
+    const stage3System = '你是一位頂尖醫藥商業策略顧問與資料結構化專家。你只輸出嚴格合法的 JSON 物件，所有欄位都必須完整填寫不可留空，數值與單位（1 億元 = 10,000 萬元）務必正確。';
 
-    const synthesisPrompt = `請根據以下調研資料、即時資料庫查詢結果，嚴格輸出符合指定 JSON Schema 的台灣醫藥市場評估簡報資料。
-要求：
-1. 全部使用專業繁體中文（保留英文藥名、臨床試驗縮寫與醫學術語如 mPFS, mOS, HR, ORR, MEA, BIA, ICER, 1L/2L）。
-2. Patient Funnel 與 Market Sizing 數字必須前後邏輯一致，且若為模型估算請在假設中清楚標註「推估」。
-3. 嚴格輸出合法 JSON，不要附加任何額外解釋文字。
-
-=== 階段二：HTA 與台灣市場調研報告 ===
-${compactResearch}
-
-=== 即時 ClinicalTrials.gov 查詢結果 ===
-${compactTrials}
-
-=== 即時 PubMed 文獻查詢結果 ===
-${compactPubs}
-
-=== Grounding 來源連結 ===
-${compactGrounded}
-
-=== 必須嚴格遵循之 JSON Schema ===
-${schemaGuide}`;
-
-    let stage3Res;
-    const stage3System = '你是一位頂尖醫藥商業策略顧問與資料結構化專家。你只輸出嚴格合法的 JSON 物件，且確保所有數值型態正確、陣列長度符合規範。';
-    if (provider === 'gemini') {
-      stage3Res = await callGeminiWithFallback({
-        apiKey,
-        model,
-        parts: [{ text: synthesisPrompt }],
-        systemInstruction: stage3System,
-        useSearch: false,
-        jsonMode: true,
-        onLog
-      });
-    } else {
+    async function runJsonCall(promptText) {
+      if (provider === 'gemini') {
+        return callGeminiWithFallback({
+          apiKey,
+          model,
+          parts: [{ text: promptText }],
+          systemInstruction: stage3System,
+          useSearch: false,
+          jsonMode: true,
+          onLog
+        });
+      }
       const endpoint =
         provider === 'groq'
           ? GROQ_ENDPOINT
@@ -546,19 +524,66 @@ ${schemaGuide}`;
         provider === 'openrouter'
           ? { 'HTTP-Referer': window.location.origin || 'https://kuochili-ops.github.io', 'X-Title': 'PharmaHTA AI' }
           : {};
-      stage3Res = await callOpenAICompatible({
+      return callOpenAICompatible({
         endpoint,
         apiKey: provider === 'local' ? '' : apiKey,
         model,
         systemInstruction: stage3System,
-        userPrompt: synthesisPrompt,
+        userPrompt: promptText,
         jsonMode: provider === 'groq',
         extraHeaders,
         onLog
       });
     }
 
-    const deckData = safeParseJson(stage3Res.text);
+    const promptA = `請根據以下台灣 HTA 與市場調研資料，嚴格輸出「第 1–5 頁」之完整合法 JSON（繁體中文，保留醫學英文縮寫如 PFS, OS, HR, EASI, MEA, BIA, ICER）：
+
+=== 調研報告 ===
+${compactResearch}
+
+=== JSON Schema (Part A，所有欄位必填) ===
+${schemaPartA}`;
+
+    const resA = await runJsonCall(promptA);
+    const partA = safeParseJson(resA.text);
+
+    onLog(`第 1–5 頁完成！接著建構第 6–9 頁（臨床管線、5 年市場規模預測、准入策略）...`, 'ok');
+
+    const funnelStages = partA?.patientFunnel?.stages || [];
+    const targetPatientsHint =
+      funnelStages.length > 0
+        ? `參考已建立之病患漏斗最終目標人數：${funnelStages[funnelStages.length - 1].stage} = ${funnelStages[funnelStages.length - 1].count} 人`
+        : '';
+
+    const promptB = `請為藥品「${partA?.meta?.drugName || drugName}」（適應症：${partA?.meta?.indication || indication || '主要適應症'}）嚴格輸出「第 6–9 頁」之完整合法 JSON。
+務必確認數學單位正確：1 新台幣億元 = 100,000,000 元 = 10,000 萬元（例：1,000 人 × 年藥費 35 萬元 = 3.5 億元）。
+${targetPatientsHint}
+
+=== 調研摘要 ===
+${compactResearch.slice(0, 1800)}
+
+=== 即時 ClinicalTrials.gov 查詢結果 ===
+${compactTrials}
+
+=== 即時 PubMed 文獻查詢結果 ===
+${compactPubs}
+
+=== JSON Schema (Part B，所有欄位必填，forecast 必須剛好 5 年、barriers 3 筆、recommendations 3 筆) ===
+${schemaPartB}`;
+
+    const resB = await runJsonCall(promptB);
+    const partB = safeParseJson(resB.text);
+
+    const deckData = { ...partA, ...partB };
+
+    // Guarantee ClinicalTrials & PubMed tables are populated from live APIs if model omitted them
+    if (!deckData.clinicalPipeline) deckData.clinicalPipeline = {};
+    if (!Array.isArray(deckData.clinicalPipeline.trials) || deckData.clinicalPipeline.trials.length === 0) {
+      deckData.clinicalPipeline.trials = trials.slice(0, 5);
+    }
+    if (!Array.isArray(deckData.clinicalPipeline.publications) || deckData.clinicalPipeline.publications.length === 0) {
+      deckData.clinicalPipeline.publications = publications.slice(0, 4);
+    }
 
     // Merge verified live sources (uploaded PDFs + grounded URLs + ClinicalTrials + PubMed)
     const combinedSources = [
