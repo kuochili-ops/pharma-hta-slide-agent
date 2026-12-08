@@ -50,9 +50,10 @@ window.AgentEngine = (function () {
         if (errJson?.error?.message) errMsg = `API 錯誤：${errJson.error.message}`;
       } catch (_) {}
 
-      if (res.status === 429 && attempt < maxAttempts) {
+      const isRateLimit = res.status === 429 || /rate limit|try again in/i.test(errMsg);
+      if (isRateLimit && attempt < maxAttempts) {
         const match = errMsg.match(/try again in\s+([\d.]+)\s*s/i);
-        const waitSec = match ? Math.min(45, Math.ceil(parseFloat(match[1])) + 2) : 12;
+        const waitSec = match ? Math.min(45, Math.ceil(parseFloat(match[1])) + 3) : 12;
         onLog(`觸發免費方案每分鐘 Token 限速，自動等待 ${waitSec} 秒後重試（第 ${attempt}/${maxAttempts - 1} 次）...`, 'warn');
         await sleep(waitSec * 1000);
         continue;
@@ -482,8 +483,8 @@ window.AgentEngine = (function () {
 }`;
 
     const compactResearch =
-      provider === 'groq' && stage2Res.text.length > 4800
-        ? stage2Res.text.slice(0, 4800) + '\n...(已精簡以符合免費 TPM 額度)'
+      provider === 'groq' && stage2Res.text.length > 2600
+        ? stage2Res.text.slice(0, 2600) + '\n...(已精簡以符合 Groq 免費 8,000 TPM 額度)'
         : stage2Res.text;
 
     const compactTrials =
