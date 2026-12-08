@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PharmaHTA AI — 醫藥市場評估與簡報生成 Agent</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+TC:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/styles.css" />
+  <!-- PptxGenJS for native client-side .pptx generation -->
+  <script defer src="https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js"></script>
+  <!-- Application modules (classic script order works on both file:// and http://) -->
+  <script defer src="js/demo-data.js"></script>
+  <script defer src="js/research-tools.js"></script>
+  <script defer src="js/agent-engine.js"></script>
+  <script defer src="js/slide-renderer.js"></script>
+  <script defer src="js/pptx-exporter.js"></script>
+  <script defer src="js/app.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+            <rect x="2" y="2" width="20" height="20" rx="6" fill="url(#logoGrad)" />
+            <path d="M8 12h8M12 8v8" stroke="#fff" stroke-width="2.2" stroke-linecap="round" />
+            <defs>
+              <linearGradient id="logoGrad" x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#0EA5E9" />
+                <stop offset="1" stop-color="#0D9488" />
+              </linearGradient>
+            </defs>
+          </svg>
+        </div>
+        <div>
+          <h1 class="brand-title">PharmaHTA AI</h1>
+          <p class="brand-sub">台灣健保 HTA 驅動之醫藥市場分析 &amp; Slide 生成 Agent</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="btnLoadDemo" class="btn btn-ghost" title="載入 Osimertinib (Tagrisso) 台灣健保 HTA 範例簡報">
+          <span class="icon">✨</span> 載入範例簡報
+        </button>
+        <button id="btnExportJson" class="btn btn-secondary" disabled title="匯出結構化 JSON 資料">
+          JSON
+        </button>
+        <button id="btnDownloadPptx" class="btn btn-primary" disabled title="匯出可編輯 PowerPoint (.pptx) 簡報">
+          <span class="icon">⬇</span> 下載 PowerPoint (.pptx)
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <div class="workspace">
+      <!-- Left Sidebar: Agent Inputs & Config -->
+      <aside class="sidebar">
+        <form id="agentForm" class="sidebar-form">
+          <section class="panel-section">
+            <h2 class="section-label">1. 目標藥品 / 成分</h2>
+            <div class="form-group">
+              <label for="drugInput">藥品名稱或有效成分 <span class="req">*</span></label>
+              <input
+                type="text"
+                id="drugInput"
+                placeholder="例如：Osimertinib、Keytruda、Dupilumab"
+                required
+              />
+            </div>
+            <div class="form-group">
+              <label for="indicationInput">目標適應症（選填，留空將自動偵測）</label>
+              <input
+                type="text"
+                id="indicationInput"
+                placeholder="例如：EGFR 突變非小細胞肺癌 (NSCLC)"
+              />
+            </div>
+            <div class="quick-chips">
+              <span class="chips-label">快速帶入：</span>
+              <button type="button" class="chip" data-drug="Osimertinib (Tagrisso)" data-indication="EGFR 突變晚期非小細胞肺癌 (NSCLC)">Osimertinib</button>
+              <button type="button" class="chip" data-drug="Pembrolizumab (Keytruda)" data-indication="晚期非小細胞肺癌 (NSCLC)">Keytruda</button>
+              <button type="button" class="chip" data-drug="Dupilumab (Dupixent)" data-indication="中重度異位性皮膚炎">Dupilumab</button>
+              <button type="button" class="chip" data-drug="Trastuzumab deruxtecan (Enhertu)" data-indication="HER2 陽性／弱陽性轉移性乳癌">Enhertu</button>
+            </div>
+          </section>
+
+          <section class="panel-section">
+            <div class="section-header-row">
+              <h2 class="section-label">2. 健保署 / CDE HTA 報告 PDF</h2>
+              <div class="hta-links">
+                <a href="https://www.cde.org.tw/HTA/" target="_blank" rel="noopener">CDE ↗</a>
+                <a href="https://www.nhi.gov.tw/" target="_blank" rel="noopener">健保署 ↗</a>
+              </div>
+            </div>
+            <div id="dropZone" class="drop-zone" tabindex="0">
+              <input type="file" id="pdfInput" accept="application/pdf" multiple hidden />
+              <div class="drop-zone-icon">📄</div>
+              <div class="drop-zone-text">
+                <strong>拖放或點擊上傳 HTA 報告 PDF</strong>
+                <span>支援多份 PDF（自動交由 Gemini 深度解析 BIA、病人數與療效數據）</span>
+              </div>
+            </div>
+            <ul id="fileList" class="file-list"></ul>
+          </section>
+
+          <section class="panel-section">
+            <h2 class="section-label">3. 資料檢索來源</h2>
+            <div class="checkbox-list">
+              <label class="checkbox-item">
+                <input type="checkbox" id="srcHta" checked />
+                <span>健保署 / CDE HTA 報告與給付規定（Google Search Grounding）</span>
+              </label>
+              <label class="checkbox-item">
+                <input type="checkbox" id="srcGuidelines" checked />
+                <span>TFDA 仿單、NCCN 與台灣臨床治療指引</span>
+              </label>
+              <label class="checkbox-item">
+                <input type="checkbox" id="srcTrials" checked />
+                <span>ClinicalTrials.gov API v2（即時臨床試驗）</span>
+              </label>
+              <label class="checkbox-item">
+                <input type="checkbox" id="srcPubmed" checked />
+                <span>PubMed NCBI（關鍵文獻與台灣流行病學）</span>
+              </label>
+            </div>
+          </section>
+
+          <section class="panel-section">
+            <h2 class="section-label">4. Gemini API 設定</h2>
+            <div class="form-group">
+              <label for="apiKeyInput">
+                Gemini API Key
+                <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" class="inline-link">取得金鑰 ↗</a>
+              </label>
+              <div class="input-with-toggle">
+                <input
+                  type="password"
+                  id="apiKeyInput"
+                  placeholder="AIza..."
+                  autocomplete="off"
+                />
+                <button type="button" id="btnToggleKey" class="icon-btn" title="顯示/隱藏金鑰">👁</button>
+              </div>
+              <p class="field-hint">金鑰僅儲存於您的瀏覽器 localStorage，僅用於直接呼叫 Google Gemini API。</p>
+            </div>
+            <div class="form-group">
+              <label for="modelSelect">推理模型</label>
+              <select id="modelSelect">
+                <option value="gemini-2.5-flash" selected>Gemini 2.5 Flash（快速・支援 Search Grounding 與 PDF）</option>
+                <option value="gemini-2.5-pro">Gemini 2.5 Pro（深度分析・適合複雜 BIA 與長篇 PDF）</option>
+              </select>
+            </div>
+          </section>
+
+          <button type="submit" id="btnGenerate" class="btn btn-run">
+            <span class="btn-run-text">🚀 啟動 Agent 生成簡報</span>
+          </button>
+        </form>
+      </aside>
+
+      <!-- Main Stage: Progress + Interactive Slide Deck -->
+      <main class="stage">
+        <!-- Empty / Welcome State -->
+        <div id="welcomeView" class="welcome-view">
+          <div class="welcome-card">
+            <div class="welcome-badge">Taiwan Market Access Intelligence</div>
+            <h2>輸入藥品或成分，一鍵生成專業市場評估簡報</h2>
+            <p class="welcome-desc">
+              PharmaHTA AI 會自動從<strong>台灣健保署／CDE HTA 報告</strong>切入，結合 <strong>TFDA 仿單、健保給付規定、臨床指引、ClinicalTrials.gov 與 PubMed</strong>，為您整理完整 9 頁決策簡報並匯出可編輯 PowerPoint (<code>.pptx</code>)。
+            </p>
+            <div class="feature-grid">
+              <div class="feature-item">
+                <div class="feature-icon">📊</div>
+                <h3>Market &amp; HTA Analysis</h3>
+                <p>健保給付現況、CDE HTA 評估重點、國際給付對照（NICE / CADTH / PBAC）</p>
+              </div>
+              <div class="feature-item">
+                <div class="feature-icon">🔻</div>
+                <h3>Patient Funnel</h3>
+                <p>由盛行率／發生率、診斷率、生物標記篩檢到健保給付目標族群的量化漏斗</p>
+              </div>
+              <div class="feature-item">
+                <div class="feature-icon">🧭</div>
+                <h3>Treatment Algorithm</h3>
+                <p>對齊 NCCN 與台灣臨床指引之 1L / 2L / 3L+ 治療路徑與目標藥品定位</p>
+              </div>
+              <div class="feature-item">
+                <div class="feature-icon">⚔️</div>
+                <h3>Competitor &amp; Market Size</h3>
+                <p>競品療效／健保價差矩陣、臨床管線，以及 5 年 Bottom-Up 市場規模與 BIA 推估</p>
+              </div>
+            </div>
+            <div class="welcome-cta">
+              <button id="btnWelcomeDemo" class="btn btn-primary btn-lg">
+                ✨ 先看 Osimertinib (Tagrisso) 完整範例簡報
+              </button>
+              <span class="welcome-or">或在左側輸入藥品名稱與 Gemini API Key 立即執行</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Live Agent Execution View -->
+        <div id="progressView" class="progress-view hidden">
+          <div class="progress-card">
+            <div class="progress-header">
+              <div>
+                <div class="progress-badge">AGENT RUNNING</div>
+                <h2 id="progressTitle">正在分析目標藥品...</h2>
+              </div>
+              <div class="spinner" aria-hidden="true"></div>
+            </div>
+
+            <ol id="stepList" class="agent-steps">
+              <li class="agent-step" data-step="apis">
+                <span class="step-dot">1</span>
+                <div class="step-body">
+                  <strong>臨床試驗與國際文獻檢索</strong>
+                  <p>查詢 ClinicalTrials.gov API v2 與 PubMed NCBI 關鍵文獻</p>
+                </div>
+                <span class="step-status">等待中</span>
+              </li>
+              <li class="agent-step" data-step="hta">
+                <span class="step-dot">2</span>
+                <div class="step-body">
+                  <strong>健保署 / CDE HTA 報告與法規檢索</strong>
+                  <p>執行 Google Search Grounding 與上傳 PDF 全文解析（給付規定、BIA、比較品）</p>
+                </div>
+                <span class="step-status">等待中</span>
+              </li>
+              <li class="agent-step" data-step="synthesis">
+                <span class="step-dot">3</span>
+                <div class="step-body">
+                  <strong>市場模型建構與簡報結構化生成</strong>
+                  <p>彙整 Patient Funnel、Treatment Algorithm、Competitor Matrix 與 5 年 Market Sizing</p>
+                </div>
+                <span class="step-status">等待中</span>
+              </li>
+              <li class="agent-step" data-step="render">
+                <span class="step-dot">4</span>
+                <div class="step-body">
+                  <strong>視覺化簡報渲染與 PPTX 引擎就緒</strong>
+                  <p>生成 9 頁 16:9 簡報預覽並準備原生 PowerPoint 匯出</p>
+                </div>
+                <span class="step-status">等待中</span>
+              </li>
+            </ol>
+
+            <div class="log-box">
+              <div class="log-box-header">執行日誌 (Live Agent Trace)</div>
+              <div id="agentLog" class="log-content"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Interactive Slide Deck Viewer -->
+        <div id="deckView" class="deck-view hidden">
+          <div class="deck-toolbar">
+            <div class="deck-meta">
+              <span id="deckBadge" class="deck-badge">LIVE AGENT</span>
+              <span id="deckTitleMeta" class="deck-title-meta"></span>
+            </div>
+            <div class="deck-controls">
+              <button id="btnPrevSlide" class="btn btn-secondary btn-sm" title="上一頁 (←)">← 上一頁</button>
+              <span id="slideCounter" class="slide-counter">1 / 9</span>
+              <button id="btnNextSlide" class="btn btn-secondary btn-sm" title="下一頁 (→)">下一頁 →</button>
+              <button id="btnToggleNotes" class="btn btn-ghost btn-sm" title="顯示/隱藏講者備忘稿與來源">📝 備忘稿 &amp; 來源</button>
+            </div>
+          </div>
+
+          <div class="deck-canvas-wrap">
+            <div id="slideCanvas" class="slide-canvas" role="region" aria-label="簡報預覽區"></div>
+          </div>
+
+          <!-- Speaker Notes & Sources Drawer -->
+          <div id="notesPanel" class="notes-panel hidden">
+            <div class="notes-col">
+              <h4>講者備忘稿 (Speaker Notes)</h4>
+              <p id="speakerNotesText"></p>
+            </div>
+            <div class="notes-col">
+              <h4>本簡報引用資料來源 (<span id="sourceCount">0</span>)</h4>
+              <ul id="sourcesList" class="sources-list"></ul>
+            </div>
+          </div>
+
+          <!-- Thumbnail Strip -->
+          <div id="thumbStrip" class="thumb-strip" role="tablist" aria-label="投影片縮圖列表"></div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+</body>
+</html>

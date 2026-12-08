@@ -1,0 +1,15 @@
+# Environment & local secrets
+.env
+.env.local
+*.key
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Temporary / generated outputs
+*.pptx
+*.pdf
+tmp/
