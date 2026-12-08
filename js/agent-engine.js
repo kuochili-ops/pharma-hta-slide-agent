@@ -107,7 +107,7 @@ window.AgentEngine = (function () {
     pdfFiles = [],
     sourcesConfig = { hta: true, guidelines: true, trials: true, pubmed: true },
     apiKey,
-    model = 'gemini-2.5-flash',
+    model = 'gemini-3.8-flash',
     onStep = () => {},
     onLog = () => {}
   }) {

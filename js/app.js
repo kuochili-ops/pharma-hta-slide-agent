@@ -76,7 +76,13 @@
     const savedKey = localStorage.getItem(STORAGE_KEY_API);
     if (savedKey) els.apiKeyInput.value = savedKey;
     const savedModel = localStorage.getItem(STORAGE_KEY_MODEL);
-    if (savedModel) els.modelSelect.value = savedModel;
+    const validModels = Array.from(els.modelSelect.options).map((o) => o.value);
+    if (savedModel && validModels.includes(savedModel)) {
+      els.modelSelect.value = savedModel;
+    } else {
+      els.modelSelect.value = 'gemini-3.8-flash';
+      localStorage.setItem(STORAGE_KEY_MODEL, 'gemini-3.8-flash');
+    }
 
     els.apiKeyInput.addEventListener('change', () => {
       localStorage.setItem(STORAGE_KEY_API, els.apiKeyInput.value.trim());
