@@ -218,13 +218,16 @@ window.PptxExporter = (function () {
       s.addText('各層級推估假設與校準依據', { x: 8.75, y: 1.35, w: 3.95, h: 0.32, fontFace: FONT, fontSize: 11.5, bold: true, color: C.navy });
 
       const assumptionBullets = [
+        ...(pf.govEpiAnchor
+          ? [{ text: `【官方統計母數】${pf.govEpiAnchor}`, options: { bullet: false, bold: true, fontSize: 8.8, color: C.blue, breakLine: true, paraSpaceAfter: 6 } }]
+          : []),
         ...stages.map((st) => ({
           text: `${st.stage.replace(/^\d+\.\s*/, '')} (${st.pctOfPrev})：${st.assumption}`,
-          options: { bullet: true, fontSize: 9.2, color: C.slate, breakLine: true, paraSpaceAfter: 5 }
+          options: { bullet: true, fontSize: 9.0, color: C.slate, breakLine: true, paraSpaceAfter: 4 }
         })),
         ...(pf.keyAssumptions || []).map((a) => ({
           text: a,
-          options: { bullet: true, fontSize: 9, color: C.tealDark, breakLine: true, paraSpaceAfter: 4 }
+          options: { bullet: true, fontSize: 8.8, color: C.tealDark, breakLine: true, paraSpaceAfter: 4 }
         }))
       ];
       s.addText(assumptionBullets, { x: 8.75, y: 1.75, w: 3.95, h: 4.85, fontFace: FONT, valign: 'top' });
@@ -336,17 +339,21 @@ window.PptxExporter = (function () {
       });
 
       s.addShape('roundRect', {
-        x: 0.45, y: 5.95, w: 12.43, h: 0.9,
+        x: 0.45, y: 5.82, w: 12.43, h: 1.08,
         fill: { color: C.tealSoft },
         line: { color: C.tealBorder, pt: 1 }
       });
-      s.addText(
-        [
-          { text: '競爭態勢洞察：', options: { bold: true, color: C.tealDark } },
-          { text: cl.strategicInsight || '', options: { color: C.navy } }
-        ],
-        { x: 0.65, y: 6.05, w: 12.03, h: 0.72, fontFace: FONT, fontSize: 10, valign: 'middle' }
-      );
+      const compFooterRuns = [
+        { text: '競爭態勢洞察：', options: { bold: true, color: C.tealDark } },
+        { text: cl.strategicInsight || '', options: { color: C.navy } }
+      ];
+      if (cl.tfdaLicenseSummary) {
+        compFooterRuns.push(
+          { text: '\nTFDA 藥證盤點：', options: { bold: true, color: C.blue } },
+          { text: cl.tfdaLicenseSummary, options: { color: C.slate } }
+        );
+      }
+      s.addText(compFooterRuns, { x: 0.65, y: 5.88, w: 12.03, h: 0.96, fontFace: FONT, fontSize: 9.2, valign: 'middle' });
 
       if (cl.notes) s.addNotes(cl.notes);
     }
@@ -523,36 +530,51 @@ window.PptxExporter = (function () {
       const sr = deck.strategyAndRisks || {};
 
       // Left: Risks / Barriers
-      s.addShape('roundRect', { x: 0.45, y: 1.2, w: 6.05, h: 5.6, fill: { color: C.roseSoft }, line: { color: C.roseBorder, pt: 1 } });
-      s.addText('▲ 台灣健保准入與商業挑戰', { x: 0.68, y: 1.35, w: 5.6, h: 0.35, fontFace: FONT, fontSize: 13, bold: true, color: C.rose });
+      const cardH = sr.patentLinkageLoe ? 4.95 : 5.6;
+      const itemGap = sr.patentLinkageLoe ? 1.38 : 1.55;
+      const itemH = sr.patentLinkageLoe ? 1.24 : 1.38;
+
+      s.addShape('roundRect', { x: 0.45, y: 1.2, w: 6.05, h: cardH, fill: { color: C.roseSoft }, line: { color: C.roseBorder, pt: 1 } });
+      s.addText('▲ 台灣健保准入與商業挑戰', { x: 0.68, y: 1.32, w: 5.6, h: 0.34, fontFace: FONT, fontSize: 12.5, bold: true, color: C.rose });
 
       (sr.barriers || []).slice(0, 3).forEach((b, idx) => {
-        const y = 1.88 + idx * 1.55;
-        s.addShape('roundRect', { x: 0.68, y, w: 5.58, h: 1.38, fill: { color: C.white }, line: { color: C.roseBorder, pt: 0.75 } });
+        const y = 1.78 + idx * itemGap;
+        s.addShape('roundRect', { x: 0.68, y, w: 5.58, h: itemH, fill: { color: C.white }, line: { color: C.roseBorder, pt: 0.75 } });
         s.addText(
           [
-            { text: `${b.title || ''}\n`, options: { bold: true, fontSize: 10.5, color: C.rose } },
-            { text: b.detail || '', options: { fontSize: 9.5, color: C.slate } }
+            { text: `${b.title || ''}\n`, options: { bold: true, fontSize: 10, color: C.rose } },
+            { text: b.detail || '', options: { fontSize: 9.2, color: C.slate } }
           ],
-          { x: 0.85, y: y + 0.1, w: 5.25, h: 1.18, fontFace: FONT, valign: 'top' }
+          { x: 0.85, y: y + 0.08, w: 5.25, h: itemH - 0.14, fontFace: FONT, valign: 'top' }
         );
       });
 
       // Right: Actionable Recommendations
-      s.addShape('roundRect', { x: 6.8, y: 1.2, w: 6.08, h: 5.6, fill: { color: C.tealSoft }, line: { color: C.tealBorder, pt: 1 } });
-      s.addText('✓ 市場准入與商業落地行動方案', { x: 7.03, y: 1.35, w: 5.6, h: 0.35, fontFace: FONT, fontSize: 13, bold: true, color: C.tealDark });
+      s.addShape('roundRect', { x: 6.8, y: 1.2, w: 6.08, h: cardH, fill: { color: C.tealSoft }, line: { color: C.tealBorder, pt: 1 } });
+      s.addText('✓ 市場准入與商業落地行動方案', { x: 7.03, y: 1.32, w: 5.6, h: 0.34, fontFace: FONT, fontSize: 12.5, bold: true, color: C.tealDark });
 
       (sr.recommendations || []).slice(0, 3).forEach((r, idx) => {
-        const y = 1.88 + idx * 1.55;
-        s.addShape('roundRect', { x: 7.03, y, w: 5.62, h: 1.38, fill: { color: C.white }, line: { color: C.tealBorder, pt: 0.75 } });
+        const y = 1.78 + idx * itemGap;
+        s.addShape('roundRect', { x: 7.03, y, w: 5.62, h: itemH, fill: { color: C.white }, line: { color: C.tealBorder, pt: 0.75 } });
         s.addText(
           [
-            { text: `${r.pillar || ''}\n`, options: { bold: true, fontSize: 10.5, color: C.tealDark } },
-            { text: r.action || '', options: { fontSize: 9.5, color: C.slate } }
+            { text: `${r.pillar || ''}\n`, options: { bold: true, fontSize: 10, color: C.tealDark } },
+            { text: r.action || '', options: { fontSize: 9.2, color: C.slate } }
           ],
-          { x: 7.2, y: y + 0.1, w: 5.28, h: 1.18, fontFace: FONT, valign: 'top' }
+          { x: 7.2, y: y + 0.08, w: 5.28, h: itemH - 0.14, fontFace: FONT, valign: 'top' }
         );
       });
+
+      if (sr.patentLinkageLoe) {
+        s.addShape('roundRect', { x: 0.45, y: 6.26, w: 12.43, h: 0.65, fill: { color: 'FFFBEB' }, line: { color: 'FDE68A', pt: 1 } });
+        s.addText(
+          [
+            { text: 'TFDA 西藥專利連結（LOE 預警）：', options: { bold: true, color: 'B45309' } },
+            { text: sr.patentLinkageLoe, options: { color: '92400E' } }
+          ],
+          { x: 0.65, y: 6.3, w: 12.03, h: 0.56, fontFace: FONT, fontSize: 9.2, valign: 'middle' }
+        );
+      }
 
       if (sr.notes) s.addNotes(sr.notes);
     }

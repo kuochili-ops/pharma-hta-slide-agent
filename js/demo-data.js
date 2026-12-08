@@ -64,6 +64,7 @@ window.DEMO_DECK_DATA = {
       'EGFR 檢測率：台灣醫學中心及區域醫院針對非鱗狀 NSCLC 之 EGFR 檢測覆蓋率已達 90% 以上（含健保給付 NGS 推動）。',
       '此外，早期 Stage IB–IIIA 術後輔助治療 (ADAURA) 每年另新增約 800–1,000 位潛在符合資格病患。'
     ],
+    govEpiAnchor: '官方流行病學基準（國健署癌症登記年報）：台灣肺、支氣管及氣管惡性腫瘤年度新發約 17,000 人（Stage IIIB–IV 約 65%）。',
     notes: '病患漏斗採 Top-Down 流行病學架構並以 CDE HTA BIA 之目標病患推估進行校準。最終 1L 實際接受 Osimertinib 治療約 2,770 人／年，若加計 2L T790M 與術後輔助，整體年治療族群超過 3,600 人。'
   },
   treatmentAlgorithm: {
@@ -170,6 +171,7 @@ window.DEMO_DECK_DATA = {
       }
     ],
     strategicInsight: 'Osimertinib 在「單藥口服便利性 × 優異腦轉移控制 × 低毒性 × 健保給付完整度」上具備最強綜合壁壘；未來 2–3 年最需防禦的是 J&J 的 MARIPOSA 併用方案（特別是高風險亞群）以及皮下注射劑型 (SC) 問世後的便利性提升。',
+    tfdaLicenseSummary: 'TFDA 許可證盤點：Osimertinib 目前有效藥證 2 張（40mg / 80mg，AstraZeneca 原廠獨佔，尚無同成分學名藥持證）；1G/2G 競品已有多款學名藥核准。',
     notes: '競品矩陣涵蓋 1G/2G 既有健保標靶藥與新一代雙標靶挑戰者，直接對照療效、安全性與台灣健保給付現況。'
   },
   clinicalPipeline: {
@@ -232,6 +234,7 @@ window.DEMO_DECK_DATA = {
       { pillar: 'Diagnostics / 檢測生態', action: '結合健保 NGS 政策推動液態切片與快速 EGFR 檢測流程，確保確診後 7–10 天內即啟動最佳 1L 治療。' },
       { pillar: 'Medical & Commercial / 臨床定位', action: '強化台灣真實世界證據 (RWE) 與腦轉移／亞洲人亞群數據，凸顯單藥口服便利性與較低毒性管理成本，防禦雙標靶競爭。' }
     ],
+    patentLinkageLoe: 'TFDA 西藥專利連結（LOE 預警）：核心化合物專利預計 2032 年前後屆滿（目前無 P4 學名藥挑戰），未來 5 年預測期內尚無同成分學名藥懸崖衝擊。',
     notes: '總結台灣市場准入核心風險與三大落地行動方案，協助管理層制定下一階段的健保談判與商業推廣策略。'
   },
   sources: [

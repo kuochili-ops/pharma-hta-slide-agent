@@ -274,7 +274,7 @@ window.AgentEngine = (function () {
     onStep('apis', 'active');
     onLog(`開始分析目標藥品：${drugName}${indication ? `（適應症：${indication}）` : ''}`);
 
-    const [trials, publications, processedPdfs, nhiBenchmark] = await Promise.all([
+    const [trials, publications, processedPdfs, nhiBenchmark, twGovData] = await Promise.all([
       sourcesConfig.trials
         ? window.ResearchTools.fetchClinicalTrials(drugName, indication, onLog)
         : Promise.resolve([]),
@@ -292,6 +292,9 @@ window.AgentEngine = (function () {
       ),
       nhiCsvFiles.length > 0 && window.NhiDataAnalyzer
         ? window.NhiDataAnalyzer.analyzeFiles(nhiCsvFiles, drugName, onLog)
+        : Promise.resolve(null),
+      nhiCsvFiles.length > 0 && window.TwGovDataAnalyzer
+        ? window.TwGovDataAnalyzer.analyzeFiles(nhiCsvFiles, drugName, indication, onLog)
         : Promise.resolve(null)
     ]);
 
@@ -300,6 +303,11 @@ window.AgentEngine = (function () {
     }
     if (nhiBenchmark) {
       onLog(`健保開放資料 Top-Down 比對完成：${nhiBenchmark.triangulationNote}`, 'ok');
+    }
+    if (twGovData) {
+      if (twGovData.tfdaLicenses) onLog(twGovData.tfdaLicenses.summary, 'ok');
+      if (twGovData.govEpi) onLog(twGovData.govEpi.summary, 'ok');
+      if (twGovData.patentLinkage) onLog(twGovData.patentLinkage.summary, 'ok');
     }
     onStep('apis', 'done');
 
@@ -422,6 +430,7 @@ window.AgentEngine = (function () {
       { "stage": "string (如 1. 台灣年度新發/盛行總人數)", "count": 10000, "pctOfPrev": "100%", "pctOfTop": 100, "assumption": "string" }
     ], // 5 到 6 層，count 為遞減正整數，pctOfTop 為 0-100 數字
     "keyAssumptions": ["string (3 點漏斗模型核心假設)"],
+    "govEpiAnchor": "string (國健署癌症登記年報 / 衛福部 ICD-10 就醫人數或重大傷病領證統計基準)",
     "notes": "string"
   },
   "treatmentAlgorithm": {
@@ -453,6 +462,7 @@ window.AgentEngine = (function () {
       }
     ], // 4 筆（第 1 筆為目標藥品 isTarget:true，其餘 3 筆主要競品）
     "strategicInsight": "string (必填，2 句競爭態勢總結)",
+    "tfdaLicenseSummary": "string (TFDA 西藥許可證盤點：核准適應症、原廠與同成分學名藥／生物相似藥持證狀況)",
     "notes": "string"
   }
 }`;
@@ -495,6 +505,7 @@ window.AgentEngine = (function () {
     "recommendations": [
       { "pillar": "string (如 Market Access / Diagnostics / Medical & Commercial)", "action": "string" }
     ], // 必須剛好 3 筆
+    "patentLinkageLoe": "string (TFDA 西藥專利連結 LOE 到期年份與學名藥／生物相似藥 P4 挑戰評估)",
     "notes": "string"
   },
   "sources": [
@@ -553,8 +564,17 @@ window.AgentEngine = (function () {
       });
     }
 
-    const promptA = `請根據以下台灣 HTA 與市場調研資料，嚴格輸出「第 1–5 頁」之完整合法 JSON（繁體中文，保留醫學英文縮寫如 PFS, OS, HR, EASI, MEA, BIA, ICER）：
+    const twGovBlockA = twGovData
+      ? `\n=== 台灣政府開放資料 CSV 實測（最高優先依據）===\n${[
+          twGovData.govEpi ? `- ${twGovData.govEpi.summary}` : '',
+          twGovData.tfdaLicenses ? `- ${twGovData.tfdaLicenses.summary}` : ''
+        ]
+          .filter(Boolean)
+          .join('\n')}\n`
+      : '';
 
+    const promptA = `請根據以下台灣 HTA 與市場調研資料，嚴格輸出「第 1–5 頁」之完整合法 JSON（繁體中文，保留醫學英文縮寫如 PFS, OS, HR, EASI, MEA, BIA, ICER）：
+${twGovBlockA}
 === 調研報告 ===
 ${compactResearch}
 
@@ -584,10 +604,14 @@ ${schemaPartA}`;
         )}\n`
       : '';
 
+    const patentBlockB = twGovData?.patentLinkage
+      ? `\n=== TFDA 西藥專利連結實測 ===\n${twGovData.patentLinkage.summary}\n`
+      : '';
+
     const promptB = `請為藥品「${partA?.meta?.drugName || drugName}」（適應症：${partA?.meta?.indication || indication || '主要適應症'}）嚴格輸出「第 6–9 頁」之完整合法 JSON。
 務必確認數學單位正確：1 新台幣億元 = 100,000,000 元 = 10,000 萬元（例：1,000 人 × 年藥費 35 萬元 = 3.5 億元）。
 ${targetPatientsHint}
-${nhiCsvBlock}
+${nhiCsvBlock}${patentBlockB}
 === 調研摘要 ===
 ${compactResearch.slice(0, 1600)}
 
@@ -624,8 +648,23 @@ ${schemaPartB}`;
       };
     }
 
-    // Merge verified live sources (uploaded PDFs + NHIA CSVs + grounded URLs + ClinicalTrials + PubMed)
+    // Preserve deterministic Taiwan Gov Open Data facts if CSVs were uploaded
+    if (twGovData?.govEpi) {
+      if (!deckData.patientFunnel) deckData.patientFunnel = {};
+      deckData.patientFunnel.govEpiAnchor = twGovData.govEpi.summary;
+    }
+    if (twGovData?.tfdaLicenses) {
+      if (!deckData.competitorLandscape) deckData.competitorLandscape = {};
+      deckData.competitorLandscape.tfdaLicenseSummary = twGovData.tfdaLicenses.summary;
+    }
+    if (twGovData?.patentLinkage) {
+      if (!deckData.strategyAndRisks) deckData.strategyAndRisks = {};
+      deckData.strategyAndRisks.patentLinkageLoe = twGovData.patentLinkage.summary;
+    }
+
+    // Merge verified live sources (uploaded PDFs + NHIA/Gov CSVs + grounded URLs + ClinicalTrials + PubMed)
     const combinedSources = [
+      ...(twGovData?.filesUsed || []),
       ...(nhiBenchmark
         ? (nhiBenchmark.filesUsed || []).map((desc) => ({
             type: 'NHIA Open Data CSV',

@@ -243,6 +243,13 @@ window.SlideRenderer = (function () {
                     ${stages.map((s) => `<li><strong>${esc(s.stage.replace(/^\d+\.\s*/, ''))}：</strong>${esc(s.assumption)}</li>`).join('')}
                   </ul>
                   ${
+                    pf.govEpiAnchor
+                      ? `<div style="margin-top:6px;padding:6px 8px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:5px;font-size:10px;color:#1e40af;line-height:1.4;">
+                          <strong>🏛 官方統計母數：</strong>${esc(pf.govEpiAnchor)}
+                        </div>`
+                      : ''
+                  }
+                  ${
                     (pf.keyAssumptions || []).length
                       ? `<div style="margin-top:auto;padding-top:8px;border-top:1px dashed #cbd5e1;font-size:10.5px;color:#475569;">
                           ${pf.keyAssumptions.map((a) => `• ${esc(a)}`).join('<br/>')}
@@ -332,10 +339,17 @@ window.SlideRenderer = (function () {
                   </tbody>
                 </table>
               </div>
-              <div class="sl-card" style="background:#f0fdfa;border-color:#99f6e4;padding:10px 14px;">
-                <div style="font-size:11.5px;color:#0f172a;line-height:1.5;">
+              <div class="sl-card" style="background:#f0fdfa;border-color:#99f6e4;padding:8px 14px;gap:4px;">
+                <div style="font-size:11px;color:#0f172a;line-height:1.45;">
                   <strong style="color:#0f766e;">競爭態勢洞察：</strong>${esc(cl.strategicInsight || '')}
                 </div>
+                ${
+                  cl.tfdaLicenseSummary
+                    ? `<div style="font-size:10.2px;color:#1e40af;line-height:1.4;">
+                        <strong>🏛 TFDA 藥證盤點：</strong>${esc(cl.tfdaLicenseSummary)}
+                      </div>`
+                    : ''
+                }
               </div>
             </div>
             ${buildFooter(meta, 5, total)}`;
@@ -524,6 +538,15 @@ window.SlideRenderer = (function () {
                   </div>
                 </div>
               </div>
+              ${
+                sr.patentLinkageLoe
+                  ? `<div class="sl-card" style="background:#fffbeb;border-color:#fde68a;padding:7px 14px;">
+                      <div style="font-size:10.8px;color:#92400e;line-height:1.4;">
+                        <strong>⚖️ TFDA 西藥專利連結（LOE 預警）：</strong>${esc(sr.patentLinkageLoe)}
+                      </div>
+                    </div>`
+                  : ''
+              }
             </div>
             ${buildFooter(meta, 8, total)}`;
         }
