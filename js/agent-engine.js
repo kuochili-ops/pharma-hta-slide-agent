@@ -6,6 +6,48 @@
  */
 window.AgentEngine = (function () {
   const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
+  const GROQ_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
+  const OPENROUTER_ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
+
+  async function callOpenAICompatible({ endpoint, apiKey, model, systemInstruction, userPrompt, jsonMode = false, extraHeaders = {} }) {
+    const body = {
+      model,
+      temperature: jsonMode ? 0.2 : 0.35,
+      messages: [
+        ...(systemInstruction ? [{ role: 'system', content: systemInstruction }] : []),
+        { role: 'user', content: userPrompt }
+      ]
+    };
+    if (jsonMode) {
+      body.response_format = { type: 'json_object' };
+    }
+
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+        ...extraHeaders
+      },
+      body: JSON.stringify(body)
+    });
+
+    if (!res.ok) {
+      let errMsg = `API 錯誤 (HTTP ${res.status})`;
+      try {
+        const errJson = await res.json();
+        if (errJson?.error?.message) errMsg = `API 錯誤：${errJson.error.message}`;
+      } catch (_) {}
+      const err = new Error(errMsg);
+      err.status = res.status;
+      throw err;
+    }
+
+    const data = await res.json();
+    const text = data?.choices?.[0]?.message?.content?.trim() || '';
+    if (!text) throw new Error('模型未回傳有效內容，請稍後重試。');
+    return { text, groundedSources: [] };
+  }
 
   async function callGemini({ apiKey, model, parts, systemInstruction, useSearch = false, jsonMode = false }) {
     const url = `${GEMINI_API_BASE}/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
@@ -140,20 +182,21 @@ window.AgentEngine = (function () {
     indication,
     pdfFiles = [],
     sourcesConfig = { hta: true, guidelines: true, trials: true, pubmed: true },
+    provider = 'groq',
     apiKey,
-    model = 'gemini-2.5-flash',
+    model = 'llama-3.3-70b-versatile',
     onStep = () => {},
     onLog = () => {}
   }) {
     if (!apiKey) {
-      throw new Error('請先在左側輸入有效的 Gemini API Key，或點擊右上角「載入範例簡報」體驗功能。');
+      throw new Error('請先在左側輸入 API Key（Groq / OpenRouter 皆可免費申請且免綁卡），或點擊「載入範例簡報」體驗。');
     }
 
-    // ---------- STAGE 1: ClinicalTrials + PubMed + PDF Encoding ----------
+    // ---------- STAGE 1: ClinicalTrials + PubMed + PDF Parsing ----------
     onStep('apis', 'active');
     onLog(`開始分析目標藥品：${drugName}${indication ? `（適應症：${indication}）` : ''}`);
 
-    const [trials, publications, encodedPdfs] = await Promise.all([
+    const [trials, publications, processedPdfs] = await Promise.all([
       sourcesConfig.trials
         ? window.ResearchTools.fetchClinicalTrials(drugName, indication, onLog)
         : Promise.resolve([]),
@@ -163,23 +206,26 @@ window.AgentEngine = (function () {
       Promise.all(
         pdfFiles.map(async (f) => {
           onLog(`讀取上傳 HTA PDF：${f.name} (${(f.size / 1024 / 1024).toFixed(2)} MB)...`);
-          return window.ResearchTools.readPdfAsBase64(f);
+          if (provider === 'gemini') {
+            return window.ResearchTools.readPdfAsBase64(f);
+          }
+          return window.ResearchTools.extractPdfText(f);
         })
       )
     ]);
 
-    if (encodedPdfs.length > 0) {
-      onLog(`已完成 ${encodedPdfs.length} 份 HTA PDF 編碼，將直接送入 Gemini 多模態解析`, 'ok');
+    if (processedPdfs.length > 0) {
+      onLog(`已完成 ${processedPdfs.length} 份 HTA PDF 解析`, 'ok');
     }
     onStep('apis', 'done');
 
     // ---------- STAGE 2: Taiwan NHIA / CDE HTA & Guidelines Research ----------
     onStep('hta', 'active');
-    const useSearch = Boolean(sourcesConfig.hta || sourcesConfig.guidelines);
+    const useSearch = provider === 'gemini' && Boolean(sourcesConfig.hta || sourcesConfig.guidelines);
     onLog(
-      useSearch
-        ? `呼叫 ${model}（啟用 Google Search Grounding）檢索健保署／CDE HTA 報告、TFDA 仿單與臨床指引...`
-        : `呼叫 ${model} 解析上傳之 HTA 文件與內部醫藥知識庫...`
+      provider === 'gemini'
+        ? `呼叫 Gemini (${model}${useSearch ? ' + Google Search Grounding' : ''}) 進行健保署／CDE HTA 與法規調研...`
+        : `呼叫 ${provider.toUpperCase()} (${model}) 進行台灣健保 HTA、仿單與臨床指引深度調研...`
     );
 
     const researchSystemPrompt = `你是一位資深的台灣醫藥市場准入（Market Access）與醫療科技評估（HTA）分析師。
@@ -192,33 +238,57 @@ window.AgentEngine = (function () {
 5. NCCN 與台灣臨床醫學會治療指引（1L / 2L / 3L+ 治療路徑）以及主要競品比較（療效數據、安全性、健保狀態）。
 若有附上 PDF 文件，請以 PDF 內的實際數字（特別是 BIA 與目標族群推估）為最高優先依據。`;
 
+    const extractedPdfBlock =
+      provider !== 'gemini' && processedPdfs.length > 0
+        ? `\n\n=== 使用者上傳之 HTA 報告 PDF 擷取全文 ===\n${processedPdfs
+            .map((p) => `【檔案：${p.name}】\n${p.text || '（無法擷取文字）'}`)
+            .join('\n\n')}`
+        : '';
+
     const researchPromptText = `請針對以下藥品進行完整台灣市場與 HTA 調研：
 - 目標藥品／成分：${drugName}
 - 指定適應症：${indication || '（未指定，請自動識別其台灣最核心或最新申請健保之主要適應症）'}
-- 上傳的 HTA PDF 份數：${encodedPdfs.length} 份 ${encodedPdfs.length > 0 ? `(${encodedPdfs.map((p) => p.name).join(', ')})` : ''}
+- 上傳的 HTA PDF 份數：${processedPdfs.length} 份 ${processedPdfs.length > 0 ? `(${processedPdfs.map((p) => p.name).join(', ')})` : ''}
 
-請提供詳盡的繁體中文研究彙整報告（包含所有具體數字、年份、臨床試驗名稱如 PFS/OS/ORR/HR、健保藥價或年藥費推估、BIA 5 年數據、病患漏斗各層轉換率、治療路徑、競品清單與優劣勢）。`;
+請提供詳盡的繁體中文研究彙整報告（包含所有具體數字、年份、臨床試驗名稱如 PFS/OS/ORR/HR、健保藥價或年藥費推估、BIA 5 年數據、病患漏斗各層轉換率、治療路徑、競品清單與優劣勢）。${extractedPdfBlock}`;
 
-    const stage2Parts = [];
-    for (const pdf of encodedPdfs) {
-      stage2Parts.push({
-        inlineData: {
-          mimeType: pdf.mimeType,
-          data: pdf.base64
-        }
+    let stage2Res;
+    if (provider === 'gemini') {
+      const stage2Parts = [];
+      for (const pdf of processedPdfs) {
+        stage2Parts.push({
+          inlineData: {
+            mimeType: pdf.mimeType,
+            data: pdf.base64
+          }
+        });
+      }
+      stage2Parts.push({ text: researchPromptText });
+      stage2Res = await callGeminiWithFallback({
+        apiKey,
+        model,
+        parts: stage2Parts,
+        systemInstruction: researchSystemPrompt,
+        useSearch,
+        jsonMode: false,
+        onLog
+      });
+    } else {
+      const endpoint = provider === 'groq' ? GROQ_ENDPOINT : OPENROUTER_ENDPOINT;
+      const extraHeaders =
+        provider === 'openrouter'
+          ? { 'HTTP-Referer': window.location.origin || 'https://kuochili-ops.github.io', 'X-Title': 'PharmaHTA AI' }
+          : {};
+      stage2Res = await callOpenAICompatible({
+        endpoint,
+        apiKey,
+        model,
+        systemInstruction: researchSystemPrompt,
+        userPrompt: researchPromptText,
+        jsonMode: false,
+        extraHeaders
       });
     }
-    stage2Parts.push({ text: researchPromptText });
-
-    const stage2Res = await callGeminiWithFallback({
-      apiKey,
-      model,
-      parts: stage2Parts,
-      systemInstruction: researchSystemPrompt,
-      useSearch,
-      jsonMode: false,
-      onLog
-    });
 
     onLog(
       `HTA 與法規調研完成（取得 ${stage2Res.groundedSources.length} 個 Grounding 來源連結）`,
@@ -350,21 +420,40 @@ ${JSON.stringify(stage2Res.groundedSources.slice(0, 12), null, 2)}
 === 必須嚴格遵循之 JSON Schema ===
 ${schemaGuide}`;
 
-    const stage3Res = await callGeminiWithFallback({
-      apiKey,
-      model,
-      parts: [{ text: synthesisPrompt }],
-      systemInstruction: '你是一位頂尖醫藥商業策略顧問與資料結構化專家。你只輸出嚴格合法的 JSON 物件，且確保所有數值型態正確、陣列長度符合規範。',
-      useSearch: false,
-      jsonMode: true,
-      onLog
-    });
+    let stage3Res;
+    const stage3System = '你是一位頂尖醫藥商業策略顧問與資料結構化專家。你只輸出嚴格合法的 JSON 物件，且確保所有數值型態正確、陣列長度符合規範。';
+    if (provider === 'gemini') {
+      stage3Res = await callGeminiWithFallback({
+        apiKey,
+        model,
+        parts: [{ text: synthesisPrompt }],
+        systemInstruction: stage3System,
+        useSearch: false,
+        jsonMode: true,
+        onLog
+      });
+    } else {
+      const endpoint = provider === 'groq' ? GROQ_ENDPOINT : OPENROUTER_ENDPOINT;
+      const extraHeaders =
+        provider === 'openrouter'
+          ? { 'HTTP-Referer': window.location.origin || 'https://kuochili-ops.github.io', 'X-Title': 'PharmaHTA AI' }
+          : {};
+      stage3Res = await callOpenAICompatible({
+        endpoint,
+        apiKey,
+        model,
+        systemInstruction: stage3System,
+        userPrompt: synthesisPrompt,
+        jsonMode: provider === 'groq', // OpenRouter free models occasionally reject response_format
+        extraHeaders
+      });
+    }
 
     const deckData = safeParseJson(stage3Res.text);
 
     // Merge verified live sources (uploaded PDFs + grounded URLs + ClinicalTrials + PubMed)
     const combinedSources = [
-      ...encodedPdfs.map((p) => ({
+      ...processedPdfs.map((p) => ({
         type: 'Uploaded HTA PDF',
         title: `使用者上傳 HTA 報告：${p.name}`,
         url: ''

@@ -2,8 +2,41 @@
  * PharmaHTA AI — Main UI Controller
  */
 (function () {
-  const STORAGE_KEY_API = 'pharma_hta_gemini_api_key';
-  const STORAGE_KEY_MODEL = 'pharma_hta_gemini_model';
+  const STORAGE_KEY_PROVIDER = 'pharma_hta_provider';
+  const STORAGE_KEY_API_PREFIX = 'pharma_hta_api_key_';
+  const STORAGE_KEY_MODEL_PREFIX = 'pharma_hta_model_';
+
+  const PROVIDER_CONFIG = {
+    groq: {
+      label: 'Groq API Key（免費・免綁卡）',
+      link: 'https://console.groq.com/keys',
+      placeholder: 'gsk_...',
+      models: [
+        { value: 'llama-3.3-70b-versatile', label: 'Llama 3.3 70B Versatile（免費推薦・分析品質高）' },
+        { value: 'llama-3.1-8b-instant', label: 'Llama 3.1 8B Instant（極速・超高免費額度）' }
+      ]
+    },
+    openrouter: {
+      label: 'OpenRouter API Key（免費・免綁卡）',
+      link: 'https://openrouter.ai/keys',
+      placeholder: 'sk-or-v1-...',
+      models: [
+        { value: 'openrouter/free', label: 'OpenRouter Free Auto（自動選用可用免費大模型）' },
+        { value: 'meta-llama/llama-3.3-70b-instruct:free', label: 'Llama 3.3 70B Instruct (Free)' },
+        { value: 'google/gemma-3-27b-it:free', label: 'Gemma 3 27B IT (Free)' }
+      ]
+    },
+    gemini: {
+      label: 'Google Gemini API Key',
+      link: 'https://aistudio.google.com/apikey',
+      placeholder: 'AIza...',
+      models: [
+        { value: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash（支援 Search Grounding 與原生 PDF）' },
+        { value: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite（極速）' },
+        { value: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash（最新）' }
+      ]
+    }
+  };
 
   const state = {
     pdfFiles: [],
@@ -26,6 +59,9 @@
     srcGuidelines: $('srcGuidelines'),
     srcTrials: $('srcTrials'),
     srcPubmed: $('srcPubmed'),
+    providerSelect: $('providerSelect'),
+    apiKeyLabel: $('apiKeyLabel'),
+    apiKeyLink: $('apiKeyLink'),
     apiKeyInput: $('apiKeyInput'),
     btnToggleKey: $('btnToggleKey'),
     modelSelect: $('modelSelect'),
@@ -71,24 +107,45 @@
     els.deckView.classList.toggle('hidden', viewName !== 'deck');
   }
 
-  // ---------- Local Storage for API Key & Model ----------
-  function initSettings() {
-    const savedKey = localStorage.getItem(STORAGE_KEY_API);
-    if (savedKey) els.apiKeyInput.value = savedKey;
-    const savedModel = localStorage.getItem(STORAGE_KEY_MODEL);
-    const validModels = Array.from(els.modelSelect.options).map((o) => o.value);
-    if (savedModel && validModels.includes(savedModel)) {
+  // ---------- Local Storage for Provider, API Key & Model ----------
+  function applyProviderUI(provider) {
+    const cfg = PROVIDER_CONFIG[provider] || PROVIDER_CONFIG.groq;
+    els.apiKeyLabel.textContent = cfg.label;
+    els.apiKeyLink.href = cfg.link;
+    els.apiKeyInput.placeholder = cfg.placeholder;
+    els.apiKeyInput.value =
+      localStorage.getItem(STORAGE_KEY_API_PREFIX + provider) ||
+      (provider === 'gemini' ? localStorage.getItem('pharma_hta_gemini_api_key') || '' : '');
+
+    els.modelSelect.innerHTML = cfg.models
+      .map((m) => `<option value="${m.value}">${m.label}</option>`)
+      .join('');
+
+    const savedModel = localStorage.getItem(STORAGE_KEY_MODEL_PREFIX + provider);
+    if (savedModel && cfg.models.some((m) => m.value === savedModel)) {
       els.modelSelect.value = savedModel;
     } else {
-      els.modelSelect.value = 'gemini-2.5-flash';
-      localStorage.setItem(STORAGE_KEY_MODEL, 'gemini-2.5-flash');
+      els.modelSelect.value = cfg.models[0].value;
     }
+  }
 
+  function initSettings() {
+    const savedProvider = localStorage.getItem(STORAGE_KEY_PROVIDER);
+    if (savedProvider && PROVIDER_CONFIG[savedProvider]) {
+      els.providerSelect.value = savedProvider;
+    }
+    applyProviderUI(els.providerSelect.value);
+
+    els.providerSelect.addEventListener('change', () => {
+      const p = els.providerSelect.value;
+      localStorage.setItem(STORAGE_KEY_PROVIDER, p);
+      applyProviderUI(p);
+    });
     els.apiKeyInput.addEventListener('change', () => {
-      localStorage.setItem(STORAGE_KEY_API, els.apiKeyInput.value.trim());
+      localStorage.setItem(STORAGE_KEY_API_PREFIX + els.providerSelect.value, els.apiKeyInput.value.trim());
     });
     els.modelSelect.addEventListener('change', () => {
-      localStorage.setItem(STORAGE_KEY_MODEL, els.modelSelect.value);
+      localStorage.setItem(STORAGE_KEY_MODEL_PREFIX + els.providerSelect.value, els.modelSelect.value);
     });
     els.btnToggleKey.addEventListener('click', () => {
       els.apiKeyInput.type = els.apiKeyInput.type === 'password' ? 'text' : 'password';
@@ -250,6 +307,7 @@
 
     const drugName = els.drugInput.value.trim();
     const indication = els.indicationInput.value.trim();
+    const provider = els.providerSelect.value;
     const apiKey = els.apiKeyInput.value.trim();
     const model = els.modelSelect.value;
 
@@ -258,13 +316,14 @@
       return;
     }
     if (!apiKey) {
-      showToast('請輸入 Gemini API Key，或先點擊「載入範例簡報」預覽');
+      showToast('請輸入免費 API Key（Groq / OpenRouter 免綁卡），或點擊「載入範例簡報」');
       els.apiKeyInput.focus();
       return;
     }
 
-    localStorage.setItem(STORAGE_KEY_API, apiKey);
-    localStorage.setItem(STORAGE_KEY_MODEL, model);
+    localStorage.setItem(STORAGE_KEY_PROVIDER, provider);
+    localStorage.setItem(STORAGE_KEY_API_PREFIX + provider, apiKey);
+    localStorage.setItem(STORAGE_KEY_MODEL_PREFIX + provider, model);
 
     state.isRunning = true;
     els.btnGenerate.disabled = true;
@@ -282,6 +341,7 @@
           trials: els.srcTrials.checked,
           pubmed: els.srcPubmed.checked
         },
+        provider,
         apiKey,
         model,
         onStep: updateStep,

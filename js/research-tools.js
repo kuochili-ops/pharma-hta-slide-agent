@@ -154,9 +154,38 @@ window.ResearchTools = (function () {
     });
   }
 
+  /**
+   * Extract plain text from an uploaded HTA PDF using PDF.js (for text-based free LLMs like Groq/OpenRouter)
+   */
+  async function extractPdfText(file, maxChars = 24000) {
+    if (typeof window.pdfjsLib === 'undefined') {
+      return { name: file.name, text: '', warning: 'PDF.js 尚未載入' };
+    }
+    window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+      'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+
+    const arrayBuffer = await file.arrayBuffer();
+    const pdf = await window.pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+    const maxPages = Math.min(pdf.numPages, 35);
+    let fullText = '';
+
+    for (let p = 1; p <= maxPages; p++) {
+      const page = await pdf.getPage(p);
+      const content = await page.getTextContent();
+      const pageText = content.items.map((it) => it.str).join(' ');
+      fullText += `\n--- Page ${p} ---\n${pageText}`;
+      if (fullText.length >= maxChars) {
+        fullText = fullText.slice(0, maxChars) + '\n...(已截取前段核心內容以符合免費模型上下文上限)';
+        break;
+      }
+    }
+    return { name: file.name, pages: pdf.numPages, text: fullText.trim() };
+  }
+
   return {
     fetchClinicalTrials,
     fetchPubMedArticles,
-    readPdfAsBase64
+    readPdfAsBase64,
+    extractPdfText
   };
 })();
