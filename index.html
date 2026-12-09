@@ -7,20 +7,20 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+TC:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css?v=8" />
+  <link rel="stylesheet" href="css/styles.css?v=9" />
   <!-- PptxGenJS for native client-side .pptx generation -->
   <script defer src="https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js"></script>
   <!-- PDF.js for client-side HTA PDF text extraction (enables free text LLMs like Groq/OpenRouter to read HTA PDFs) -->
   <script defer src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
   <!-- Application modules (classic script order works on both file:// and http://) -->
-  <script defer src="js/demo-data.js?v=8"></script>
-  <script defer src="js/nhi-data-analyzer.js?v=8"></script>
-  <script defer src="js/tw-gov-data-analyzer.js?v=8"></script>
-  <script defer src="js/research-tools.js?v=8"></script>
-  <script defer src="js/agent-engine.js?v=8"></script>
-  <script defer src="js/slide-renderer.js?v=8"></script>
-  <script defer src="js/pptx-exporter.js?v=8"></script>
-  <script defer src="js/app.js?v=8"></script>
+  <script defer src="js/demo-data.js?v=9"></script>
+  <script defer src="js/nhi-data-analyzer.js?v=9"></script>
+  <script defer src="js/tw-gov-data-analyzer.js?v=9"></script>
+  <script defer src="js/research-tools.js?v=9"></script>
+  <script defer src="js/agent-engine.js?v=9"></script>
+  <script defer src="js/slide-renderer.js?v=9"></script>
+  <script defer src="js/pptx-exporter.js?v=9"></script>
+  <script defer src="js/app.js?v=9"></script>
 </head>
 <body>
   <div class="app-shell">
@@ -191,7 +191,10 @@
                 />
                 <button type="button" id="btnToggleKey" class="icon-btn" title="顯示/隱藏金鑰">👁</button>
               </div>
-              <p class="field-hint">金鑰僅儲存於您的瀏覽器 localStorage，直接從瀏覽器呼叫官方 API。</p>
+              <p class="field-hint">
+                金鑰僅儲存於您的瀏覽器 localStorage，直接從瀏覽器呼叫官方 API。
+                <button type="button" id="btnCopyKeyLink" class="chip" style="margin-top:6px;">🔗 複製快速帶入金鑰連結（供手機／書籤用）</button>
+              </p>
             </div>
             <div class="form-group">
               <label for="modelSelect">

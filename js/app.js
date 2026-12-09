@@ -85,6 +85,7 @@
     apiKeyLink: $('apiKeyLink'),
     apiKeyInput: $('apiKeyInput'),
     btnToggleKey: $('btnToggleKey'),
+    btnCopyKeyLink: $('btnCopyKeyLink'),
     btnRefreshModels: $('btnRefreshModels'),
     modelSelect: $('modelSelect'),
     btnGenerate: $('btnGenerate'),
@@ -198,7 +199,57 @@
     }
   }
 
+  function importKeyFromUrlHash() {
+    const rawHash = (window.location.hash || '').replace(/^#/, '');
+    if (!rawHash || !rawHash.includes('key=')) return false;
+
+    const params = new URLSearchParams(rawHash);
+    const key = (params.get('key') || '').trim();
+    if (!key) return false;
+
+    let provider = (params.get('provider') || '').trim().toLowerCase();
+    if (!PROVIDER_CONFIG[provider]) {
+      if (key.startsWith('gsk_')) provider = 'groq';
+      else if (key.startsWith('sk-or-')) provider = 'openrouter';
+      else if (key.startsWith('AIza')) provider = 'gemini';
+      else provider = 'groq';
+    }
+
+    localStorage.setItem(STORAGE_KEY_PROVIDER, provider);
+    localStorage.setItem(STORAGE_KEY_API_PREFIX + provider, key);
+
+    const modelParam = (params.get('model') || '').trim();
+    if (modelParam) {
+      localStorage.setItem(STORAGE_KEY_MODEL_PREFIX + provider, modelParam);
+    }
+
+    // Immediately scrub sensitive hash from URL bar & browser history
+    try {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    } catch (_) {}
+
+    showToast(`🔑 已自動匯入 ${provider.toUpperCase()} API Key 並清除網址列！`);
+    return true;
+  }
+
+  function handleCopyKeyLink() {
+    const provider = els.providerSelect.value;
+    const apiKey = els.apiKeyInput.value.trim();
+    if (provider === 'local' || !apiKey) {
+      showToast('請先輸入雲端 API Key 再複製快速連結');
+      return;
+    }
+    const baseUrl = window.location.href.split('#')[0];
+    const shareUrl = `${baseUrl}#provider=${encodeURIComponent(provider)}&key=${encodeURIComponent(apiKey)}`;
+    navigator.clipboard
+      .writeText(shareUrl)
+      .then(() => showToast('🔗 已複製快速登入連結（請僅私下傳給自己或存成私人書籤）'))
+      .catch(() => showToast('複製失敗，請手動複製網址'));
+  }
+
   function initSettings() {
+    importKeyFromUrlHash();
+
     const savedLocalUrl = localStorage.getItem(STORAGE_KEY_LOCAL_URL);
     if (savedLocalUrl) els.localUrlInput.value = savedLocalUrl;
 
@@ -222,6 +273,7 @@
       refreshModels(true);
     });
     els.btnRefreshModels.addEventListener('click', () => refreshModels(false));
+    els.btnCopyKeyLink.addEventListener('click', handleCopyKeyLink);
     els.modelSelect.addEventListener('change', () => {
       localStorage.setItem(STORAGE_KEY_MODEL_PREFIX + els.providerSelect.value, els.modelSelect.value);
     });
