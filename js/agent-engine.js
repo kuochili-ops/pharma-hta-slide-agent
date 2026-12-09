@@ -706,5 +706,208 @@ ${schemaPartB}`;
     return deckData;
   }
 
-  return { run, listAvailableModels };
+  const SLIDE_SECTION_KEYS = [
+    'executiveSummary',
+    'marketAndHta',
+    'patientFunnel',
+    'treatmentAlgorithm',
+    'competitorLandscape',
+    'clinicalPipeline',
+    'marketSizing',
+    'strategyAndRisks',
+    'sources'
+  ];
+
+  async function callProviderLlm({ provider, localBaseUrl, apiKey, model, systemInstruction, userPrompt, jsonMode = false, onLog = () => {} }) {
+    if (provider !== 'local' && !apiKey) {
+      throw new Error('請先在左側設定 API Key（或切換至本機 Ollama 模型）再使用 AI 對話與修訂功能。');
+    }
+    if (provider === 'gemini') {
+      return callGeminiWithFallback({
+        apiKey,
+        model,
+        parts: [{ text: userPrompt }],
+        systemInstruction,
+        useSearch: false,
+        jsonMode,
+        onLog
+      });
+    }
+    const endpoint =
+      provider === 'groq'
+        ? GROQ_ENDPOINT
+        : provider === 'openrouter'
+        ? OPENROUTER_ENDPOINT
+        : `${(localBaseUrl || 'http://localhost:11434/v1').replace(/\/+$/, '')}/chat/completions`;
+    const extraHeaders =
+      provider === 'openrouter'
+        ? { 'HTTP-Referer': window.location.origin || 'https://kuochili-ops.github.io', 'X-Title': 'PharmaHTA AI' }
+        : {};
+    return callOpenAICompatible({
+      endpoint,
+      apiKey: provider === 'local' ? '' : apiKey,
+      model,
+      systemInstruction,
+      userPrompt,
+      jsonMode: jsonMode && provider === 'groq',
+      extraHeaders,
+      onLog
+    });
+  }
+
+  /**
+   * Build compact deck context focused on the active slide to stay well within free TPM limits
+   */
+  function buildCompactDeckContext(deck, currentSlideIndex) {
+    const activeKey = SLIDE_SECTION_KEYS[currentSlideIndex] || 'executiveSummary';
+    const meta = deck.meta || {};
+    const activeSection = deck[activeKey] || {};
+    const otherOverview = SLIDE_SECTION_KEYS.filter((k) => k !== activeKey && k !== 'sources')
+      .map((k) => `${k}: ${JSON.stringify(deck[k] || {}).slice(0, 320)}`)
+      .join('\n');
+
+    return `藥品基本資訊：${JSON.stringify(meta)}
+目前使用者正在檢視：Slide ${currentSlideIndex + 1} (${activeKey})
+目前頁面完整資料：
+${JSON.stringify(activeSection, null, 2)}
+
+其餘頁面精簡摘要：
+${otherOverview}`;
+  }
+
+  /**
+   * Interactive Q&A / Discussion Copilot while previewing slides
+   */
+  async function chatAboutDeck({
+    deck,
+    currentSlideIndex = 0,
+    chatHistory = [],
+    userMessage,
+    provider = 'groq',
+    localBaseUrl = 'http://localhost:11434/v1',
+    apiKey,
+    model = 'llama-3.3-70b-versatile'
+  }) {
+    const systemInstruction = `你是 PharmaHTA AI 的台灣醫藥市場評估與健保 HTA 簡報協作顧問。
+使用者正在預覽一份 9 頁簡報，並針對內容發問、討論假設或提出修正方向。
+請使用專業、精簡的繁體中文回答：
+1. 直接根據簡報中的數據回答問題，指出假設基礎或潛在盲點。
+2. 若使用者提出修改意見或新數據，先幫他確認計算邏輯與影響哪些頁面，並在結尾提醒他「確認沒問題後，點擊『✨ 依據上述對話修正簡報』即可自動更新簡報與 .pptx」。`;
+
+    const recentTurns = chatHistory
+      .slice(-6)
+      .map((m) => `${m.role === 'user' ? '使用者' : 'AI 顧問'}：${m.content}`)
+      .join('\n');
+
+    const userPrompt = `${buildCompactDeckContext(deck, currentSlideIndex)}
+
+=== 先前對話紀錄 ===
+${recentTurns || '（首次提問）'}
+
+=== 使用者最新訊息 ===
+${userMessage}`;
+
+    const res = await callProviderLlm({
+      provider,
+      localBaseUrl,
+      apiKey,
+      model,
+      systemInstruction,
+      userPrompt,
+      jsonMode: false
+    });
+    return { reply: res.text };
+  }
+
+  /**
+   * Surgical Deck Revision based on in-app conversation history
+   * Returns a partial patch merged safely onto a deep copy of the deck
+   */
+  async function reviseDeck({
+    deck,
+    currentSlideIndex = 0,
+    chatHistory = [],
+    provider = 'groq',
+    localBaseUrl = 'http://localhost:11434/v1',
+    apiKey,
+    model = 'llama-3.3-70b-versatile'
+  }) {
+    const transcript = chatHistory
+      .filter((m) => m.role === 'user' || m.role === 'assistant')
+      .slice(-10)
+      .map((m) => `${m.role === 'user' ? '使用者' : 'AI 顧問'}：${m.content}`)
+      .join('\n\n');
+
+    if (!transcript.trim()) {
+      throw new Error('請先在對話框中與 AI 討論想要修正的內容，再點擊修正簡報。');
+    }
+
+    const systemInstruction = `你是 PharmaHTA AI 的簡報修訂引擎。
+請根據使用者與 AI 顧問的完整對話內容，精準更新簡報 JSON 中需要修改的章節。
+規則：
+1. 嚴格只輸出合法 JSON 物件，格式如下：
+{
+  "changeSummary": "繁體中文說明本次修改了哪幾頁與哪些關鍵數字／內容（2-3 句）",
+  "updatedSlideIndex": 0, // 本次最主要更新的頁碼（0 到 8，0=第1頁）
+  "patch": {
+    // 僅放入有變動的頂層欄位！沒變動的頁面切勿放入。
+    // 可用頂層欄位：meta, executiveSummary, marketAndHta, patientFunnel, treatmentAlgorithm, competitorLandscape, clinicalPipeline, marketSizing, strategyAndRisks
+    // 每個放入 patch 的頂層欄位都必須保持原本完整的子欄位結構（不可缺漏必要陣列或欄位）！
+  }
+}
+2. 單位務必正確：1 新台幣億元 = 10,000 萬元；若修改病患漏斗或藥價，請同步更新 marketSizing 保持前後一致。`;
+
+    const userPrompt = `=== 目前簡報資料（節錄重點與當前頁 Slide ${currentSlideIndex + 1}）===
+${buildCompactDeckContext(deck, currentSlideIndex)}
+
+=== 使用者與 AI 的討論紀錄（請依此修訂簡報）===
+${transcript}
+
+請嚴格輸出 JSON 修訂結果（含 changeSummary、updatedSlideIndex 與 patch）：`;
+
+    const res = await callProviderLlm({
+      provider,
+      localBaseUrl,
+      apiKey,
+      model,
+      systemInstruction,
+      userPrompt,
+      jsonMode: true
+    });
+
+    const parsed = safeParseJson(res.text);
+    const patch = parsed.patch && typeof parsed.patch === 'object' ? parsed.patch : {};
+    const allowedKeys = new Set(['meta', ...SLIDE_SECTION_KEYS]);
+
+    const revisedDeck = JSON.parse(JSON.stringify(deck));
+    const appliedKeys = [];
+
+    for (const [k, v] of Object.entries(patch)) {
+      if (!allowedKeys.has(k) || !v || typeof v !== 'object') continue;
+      if (Array.isArray(v)) {
+        revisedDeck[k] = v;
+      } else {
+        revisedDeck[k] = { ...(revisedDeck[k] || {}), ...v };
+      }
+      appliedKeys.push(k);
+    }
+
+    if (appliedKeys.length === 0) {
+      throw new Error('AI 未產生可套用的簡報修訂欄位，請在對話框中更具體描述想修改哪一頁與內容。');
+    }
+
+    const updatedSlideIndex =
+      typeof parsed.updatedSlideIndex === 'number' && parsed.updatedSlideIndex >= 0 && parsed.updatedSlideIndex <= 8
+        ? parsed.updatedSlideIndex
+        : Math.max(0, SLIDE_SECTION_KEYS.indexOf(appliedKeys[0]));
+
+    return {
+      revisedDeck,
+      appliedKeys,
+      updatedSlideIndex,
+      changeSummary: parsed.changeSummary || `已更新章節：${appliedKeys.join(', ')}`
+    };
+  }
+
+  return { run, listAvailableModels, chatAboutDeck, reviseDeck };
 })();

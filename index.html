@@ -7,20 +7,20 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+TC:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css" />
+  <link rel="stylesheet" href="css/styles.css?v=8" />
   <!-- PptxGenJS for native client-side .pptx generation -->
   <script defer src="https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js"></script>
   <!-- PDF.js for client-side HTA PDF text extraction (enables free text LLMs like Groq/OpenRouter to read HTA PDFs) -->
   <script defer src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
   <!-- Application modules (classic script order works on both file:// and http://) -->
-  <script defer src="js/demo-data.js?v=7"></script>
-  <script defer src="js/nhi-data-analyzer.js?v=7"></script>
-  <script defer src="js/tw-gov-data-analyzer.js?v=7"></script>
-  <script defer src="js/research-tools.js?v=7"></script>
-  <script defer src="js/agent-engine.js?v=7"></script>
-  <script defer src="js/slide-renderer.js?v=7"></script>
-  <script defer src="js/pptx-exporter.js?v=7"></script>
-  <script defer src="js/app.js?v=7"></script>
+  <script defer src="js/demo-data.js?v=8"></script>
+  <script defer src="js/nhi-data-analyzer.js?v=8"></script>
+  <script defer src="js/tw-gov-data-analyzer.js?v=8"></script>
+  <script defer src="js/research-tools.js?v=8"></script>
+  <script defer src="js/agent-engine.js?v=8"></script>
+  <script defer src="js/slide-renderer.js?v=8"></script>
+  <script defer src="js/pptx-exporter.js?v=8"></script>
+  <script defer src="js/app.js?v=8"></script>
 </head>
 <body>
   <div class="app-shell">
@@ -46,14 +46,17 @@
       </div>
 
       <div class="topbar-actions">
+        <button id="btnToggleSidebar" class="btn btn-ghost mobile-only" title="顯示/隱藏設定側邊欄">
+          ⚙️ 設定
+        </button>
         <button id="btnLoadDemo" class="btn btn-ghost" title="載入 Osimertinib (Tagrisso) 台灣健保 HTA 範例簡報">
-          <span class="icon">✨</span> 載入範例簡報
+          <span class="icon">✨</span> <span class="btn-label">載入範例</span>
         </button>
         <button id="btnExportJson" class="btn btn-secondary" disabled title="匯出結構化 JSON 資料">
           JSON
         </button>
         <button id="btnDownloadPptx" class="btn btn-primary" disabled title="匯出可編輯 PowerPoint (.pptx) 簡報">
-          <span class="icon">⬇</span> 下載 PowerPoint (.pptx)
+          <span class="icon">⬇</span> <span class="btn-label">下載 .pptx</span>
         </button>
       </div>
     </header>
@@ -61,7 +64,7 @@
     <!-- Main Workspace -->
     <div class="workspace">
       <!-- Left Sidebar: Agent Inputs & Config -->
-      <aside class="sidebar">
+      <aside id="sidebar" class="sidebar">
         <form id="agentForm" class="sidebar-form">
           <section class="panel-section">
             <h2 class="section-label">1. 目標藥品 / 成分</h2>
@@ -299,7 +302,7 @@
           </div>
         </div>
 
-        <!-- Interactive Slide Deck Viewer -->
+        <!-- Interactive Slide Deck Viewer + AI Copilot Chat -->
         <div id="deckView" class="deck-view hidden">
           <div class="deck-toolbar">
             <div class="deck-meta">
@@ -310,28 +313,73 @@
               <button id="btnPrevSlide" class="btn btn-secondary btn-sm" title="上一頁 (←)">← 上一頁</button>
               <span id="slideCounter" class="slide-counter">1 / 9</span>
               <button id="btnNextSlide" class="btn btn-secondary btn-sm" title="下一頁 (→)">下一頁 →</button>
-              <button id="btnToggleNotes" class="btn btn-ghost btn-sm" title="顯示/隱藏講者備忘稿與來源">📝 備忘稿 &amp; 來源</button>
+              <button id="btnToggleNotes" class="btn btn-ghost btn-sm" title="顯示/隱藏講者備忘稿與來源">📝 備忘稿</button>
+              <button id="btnToggleChat" class="btn btn-primary btn-sm" title="開啟/關閉 AI 對話與簡報修訂">💬 AI 對話修訂</button>
             </div>
           </div>
 
-          <div class="deck-canvas-wrap">
-            <div id="slideCanvas" class="slide-canvas" role="region" aria-label="簡報預覽區"></div>
-          </div>
+          <div id="deckWorkspace" class="deck-workspace">
+            <!-- Left: Slide Stage + Notes + Thumbnails -->
+            <div class="deck-main-col">
+              <div class="deck-canvas-wrap">
+                <div id="slideViewport" class="slide-viewport">
+                  <div id="slideCanvas" class="slide-canvas" role="region" aria-label="簡報預覽區"></div>
+                </div>
+              </div>
 
-          <!-- Speaker Notes & Sources Drawer -->
-          <div id="notesPanel" class="notes-panel hidden">
-            <div class="notes-col">
-              <h4>講者備忘稿 (Speaker Notes)</h4>
-              <p id="speakerNotesText"></p>
-            </div>
-            <div class="notes-col">
-              <h4>本簡報引用資料來源 (<span id="sourceCount">0</span>)</h4>
-              <ul id="sourcesList" class="sources-list"></ul>
-            </div>
-          </div>
+              <!-- Speaker Notes & Sources Drawer -->
+              <div id="notesPanel" class="notes-panel hidden">
+                <div class="notes-col">
+                  <h4>講者備忘稿 (Speaker Notes)</h4>
+                  <p id="speakerNotesText"></p>
+                </div>
+                <div class="notes-col">
+                  <h4>本簡報引用資料來源 (<span id="sourceCount">0</span>)</h4>
+                  <ul id="sourcesList" class="sources-list"></ul>
+                </div>
+              </div>
 
-          <!-- Thumbnail Strip -->
-          <div id="thumbStrip" class="thumb-strip" role="tablist" aria-label="投影片縮圖列表"></div>
+              <!-- Thumbnail Strip -->
+              <div id="thumbStrip" class="thumb-strip" role="tablist" aria-label="投影片縮圖列表"></div>
+            </div>
+
+            <!-- Right (Bottom on Mobile): AI Copilot Chat & Deck Revision Panel -->
+            <section id="chatPanel" class="chat-panel" aria-label="AI 簡報協作對話框">
+              <div class="chat-header">
+                <div>
+                  <h3>💬 AI 簡報協作對話</h3>
+                  <p id="chatContextHint" class="chat-sub">可針對目前投影片發問，再一鍵依據對話修正簡報</p>
+                </div>
+                <div class="chat-header-actions">
+                  <button type="button" id="btnUndoRevision" class="btn btn-secondary btn-sm hidden" title="復原上一次 AI 修正">↩ 復原</button>
+                  <button type="button" id="btnCloseChat" class="icon-btn chat-close-btn" title="收合對話框">✕</button>
+                </div>
+              </div>
+
+              <div id="chatMessages" class="chat-messages"></div>
+
+              <div class="chat-quick-prompts">
+                <button type="button" class="chat-chip" data-prompt="請解釋目前這頁的關鍵數據假設，並指出最需要查核的風險點。">🔍 解釋這頁假設</button>
+                <button type="button" class="chat-chip" data-prompt="請檢查競品矩陣與治療路徑是否有遺漏台灣臨床常用藥品？">⚔️ 檢查競品遺漏</button>
+                <button type="button" class="chat-chip" data-prompt="若台灣健保藥價再調降 15%，第 7 頁的 5 年市場規模會如何變化？">💰 藥價敏感度試算</button>
+              </div>
+
+              <div class="chat-apply-bar">
+                <button type="button" id="btnApplyChatRevision" class="btn btn-apply-rev" disabled title="讓 AI 根據上方對話內容自動更新簡報與 .pptx">
+                  ✨ 依據上述對話修正簡報
+                </button>
+              </div>
+
+              <form id="chatForm" class="chat-input-row">
+                <textarea
+                  id="chatInput"
+                  rows="2"
+                  placeholder="輸入問題或修改想法（例：請把第 5 頁補上 Abrocitinib，並下修第 7 頁自費市佔）..."
+                ></textarea>
+                <button type="submit" id="btnSendChat" class="btn btn-primary chat-send-btn">送出</button>
+              </form>
+            </section>
+          </div>
         </div>
       </main>
     </div>

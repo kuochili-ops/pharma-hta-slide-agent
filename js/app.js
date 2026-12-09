@@ -53,12 +53,17 @@
     currentDeck: null,
     slides: [],
     currentIndex: 0,
-    isRunning: false
+    isRunning: false,
+    chatHistory: [],
+    deckHistory: [],
+    isChatBusy: false
   };
 
   // DOM refs
   const $ = (id) => document.getElementById(id);
   const els = {
+    sidebar: $('sidebar'),
+    btnToggleSidebar: $('btnToggleSidebar'),
     form: $('agentForm'),
     drugInput: $('drugInput'),
     indicationInput: $('indicationInput'),
@@ -97,16 +102,27 @@
     deckView: $('deckView'),
     deckBadge: $('deckBadge'),
     deckTitleMeta: $('deckTitleMeta'),
+    slideViewport: $('slideViewport'),
     slideCanvas: $('slideCanvas'),
     slideCounter: $('slideCounter'),
     btnPrevSlide: $('btnPrevSlide'),
     btnNextSlide: $('btnNextSlide'),
     btnToggleNotes: $('btnToggleNotes'),
+    btnToggleChat: $('btnToggleChat'),
     notesPanel: $('notesPanel'),
     speakerNotesText: $('speakerNotesText'),
     sourceCount: $('sourceCount'),
     sourcesList: $('sourcesList'),
     thumbStrip: $('thumbStrip'),
+    chatPanel: $('chatPanel'),
+    chatContextHint: $('chatContextHint'),
+    btnUndoRevision: $('btnUndoRevision'),
+    btnCloseChat: $('btnCloseChat'),
+    chatMessages: $('chatMessages'),
+    btnApplyChatRevision: $('btnApplyChatRevision'),
+    chatForm: $('chatForm'),
+    chatInput: $('chatInput'),
+    btnSendChat: $('btnSendChat'),
     toast: $('toast')
   };
 
@@ -360,11 +376,56 @@
     els.agentLog.scrollTop = els.agentLog.scrollHeight;
   }
 
+  // ---------- Proportional 16:9 Slide Scaling (Zero Mobile Layout Overflow) ----------
+  function fitSlideCanvas() {
+    if (!els.slideViewport || !els.slideCanvas) return;
+    const w = els.slideViewport.clientWidth;
+    if (!w || w <= 0) return;
+    const scale = w / 960;
+    els.slideCanvas.style.transform = `scale(${scale})`;
+    els.slideViewport.style.height = `${Math.round(540 * scale)}px`;
+  }
+
+  function initSlideScalingAndSwipe() {
+    if (typeof ResizeObserver !== 'undefined' && els.slideViewport) {
+      const ro = new ResizeObserver(() => fitSlideCanvas());
+      ro.observe(els.slideViewport);
+    }
+    window.addEventListener('resize', fitSlideCanvas);
+
+    // Touch swipe left/right on slide viewport for mobile navigation
+    let touchStartX = 0;
+    let touchStartY = 0;
+    els.slideViewport.addEventListener(
+      'touchstart',
+      (e) => {
+        if (!e.touches.length) return;
+        touchStartX = e.touches[0].clientX;
+        touchStartY = e.touches[0].clientY;
+      },
+      { passive: true }
+    );
+    els.slideViewport.addEventListener(
+      'touchend',
+      (e) => {
+        if (!e.changedTouches.length) return;
+        const dx = e.changedTouches[0].clientX - touchStartX;
+        const dy = e.changedTouches[0].clientY - touchStartY;
+        if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+          if (dx < 0) goToSlide(state.currentIndex + 1);
+          else goToSlide(state.currentIndex - 1);
+        }
+      },
+      { passive: true }
+    );
+  }
+
   // ---------- Deck Rendering & Navigation ----------
-  function loadDeck(deckData) {
+  function loadDeck(deckData, options = {}) {
+    const { preserveChat = false, targetSlideIndex = 0 } = options;
     state.currentDeck = deckData;
     state.slides = window.SlideRenderer.getSlides(deckData);
-    state.currentIndex = 0;
+    state.currentIndex = Math.max(0, Math.min(state.slides.length - 1, targetSlideIndex));
 
     const isDemo = Boolean(deckData.meta?.isDemo);
     els.deckBadge.textContent = isDemo ? 'DEMO 範例簡報' : 'LIVE AGENT 生成';
@@ -396,8 +457,21 @@
       els.thumbStrip.appendChild(btn);
     });
 
+    if (!preserveChat) {
+      state.chatHistory = [];
+      state.deckHistory = [];
+      els.btnUndoRevision.classList.add('hidden');
+      renderChatMessages();
+    }
+
+    // On mobile, auto-collapse sidebar when deck loads so user sees the slide right away
+    if (window.innerWidth <= 1024) {
+      els.sidebar.classList.add('mobile-collapsed');
+    }
+
     showView('deck');
-    goToSlide(0);
+    goToSlide(state.currentIndex);
+    requestAnimationFrame(fitSlideCanvas);
   }
 
   function goToSlide(idx) {
@@ -407,6 +481,9 @@
     els.slideCanvas.innerHTML = slide.render();
     els.slideCounter.textContent = `${state.currentIndex + 1} / ${state.slides.length}`;
     els.speakerNotesText.textContent = slide.notes || '（本頁無額外講者備忘稿）';
+    if (els.chatContextHint) {
+      els.chatContextHint.textContent = `目前檢視：Slide ${state.currentIndex + 1}（${slide.shortTitle}）• 可提問或討論修改`;
+    }
 
     els.btnPrevSlide.disabled = state.currentIndex === 0;
     els.btnNextSlide.disabled = state.currentIndex === state.slides.length - 1;
@@ -414,6 +491,153 @@
     els.thumbStrip.querySelectorAll('.thumb-btn').forEach((btn, i) => {
       btn.classList.toggle('active', i === state.currentIndex);
     });
+    fitSlideCanvas();
+  }
+
+  // ---------- AI Copilot Chat & Deck Revision ----------
+  function renderChatMessages() {
+    els.chatMessages.innerHTML = '';
+    if (state.chatHistory.length === 0) {
+      const welcome = document.createElement('div');
+      welcome.className = 'chat-msg assistant';
+      welcome.innerHTML = `<div class="chat-msg-meta">PharmaHTA AI 顧問</div>你可以一邊預覽投影片，一邊在這裡向我提問或討論（例如調整病患漏斗比例、新增競品、重算降價後的市場規模）。\n\n討論完畢後，點擊下方「✨ 依據上述對話修正簡報」，我就會直接更新投影片與 .pptx 檔案！`;
+      els.chatMessages.appendChild(welcome);
+    } else {
+      state.chatHistory.forEach((m) => {
+        const div = document.createElement('div');
+        div.className = `chat-msg ${m.role}`;
+        const label = m.role === 'user' ? '你' : m.role === 'system-update' ? '✅ 簡報已更新' : 'PharmaHTA AI 顧問';
+        const meta = document.createElement('div');
+        meta.className = 'chat-msg-meta';
+        meta.textContent = label;
+        const body = document.createElement('div');
+        body.textContent = m.content;
+        div.appendChild(meta);
+        div.appendChild(body);
+        els.chatMessages.appendChild(div);
+      });
+    }
+    els.chatMessages.scrollTop = els.chatMessages.scrollHeight;
+    const hasUserTurns = state.chatHistory.some((m) => m.role === 'user');
+    els.btnApplyChatRevision.disabled = !hasUserTurns || state.isChatBusy || !state.currentDeck;
+  }
+
+  function setChatBusy(busy, label = '') {
+    state.isChatBusy = busy;
+    els.btnSendChat.disabled = busy;
+    els.chatInput.disabled = busy;
+    els.btnApplyChatRevision.disabled = busy || !state.chatHistory.some((m) => m.role === 'user');
+    if (label) els.btnApplyChatRevision.textContent = label;
+    else els.btnApplyChatRevision.textContent = '✨ 依據上述對話修正簡報';
+  }
+
+  async function handleSendChat(e) {
+    if (e) e.preventDefault();
+    if (state.isChatBusy || !state.currentDeck) return;
+    const text = els.chatInput.value.trim();
+    if (!text) return;
+
+    const provider = els.providerSelect.value;
+    const apiKey = els.apiKeyInput.value.trim();
+    const localBaseUrl = els.localUrlInput.value.trim();
+    const model = els.modelSelect.value;
+
+    if (provider !== 'local' && !apiKey) {
+      showToast('請先在左側設定 API Key（或切換至本機 Ollama 模型）再開始 AI 對話');
+      els.sidebar.classList.remove('mobile-collapsed');
+      els.apiKeyInput.focus();
+      return;
+    }
+
+    state.chatHistory.push({ role: 'user', content: text });
+    els.chatInput.value = '';
+    renderChatMessages();
+
+    setChatBusy(true);
+    const thinking = document.createElement('div');
+    thinking.className = 'chat-msg assistant';
+    thinking.textContent = '思考中...';
+    els.chatMessages.appendChild(thinking);
+    els.chatMessages.scrollTop = els.chatMessages.scrollHeight;
+
+    try {
+      const { reply } = await window.AgentEngine.chatAboutDeck({
+        deck: state.currentDeck,
+        currentSlideIndex: state.currentIndex,
+        chatHistory: state.chatHistory.slice(0, -1),
+        userMessage: text,
+        provider,
+        localBaseUrl,
+        apiKey,
+        model
+      });
+      state.chatHistory.push({ role: 'assistant', content: reply });
+    } catch (err) {
+      state.chatHistory.push({ role: 'assistant', content: `⚠️ 對話發生錯誤：${err.message}` });
+    } finally {
+      setChatBusy(false);
+      renderChatMessages();
+    }
+  }
+
+  async function handleApplyChatRevision() {
+    if (state.isChatBusy || !state.currentDeck) return;
+    const provider = els.providerSelect.value;
+    const apiKey = els.apiKeyInput.value.trim();
+    const localBaseUrl = els.localUrlInput.value.trim();
+    const model = els.modelSelect.value;
+
+    if (provider !== 'local' && !apiKey) {
+      showToast('請先在左側設定 API Key（或切換至本機 Ollama 模型）');
+      return;
+    }
+
+    setChatBusy(true, '⏳ AI 正在依據對話修訂簡報...');
+    try {
+      const result = await window.AgentEngine.reviseDeck({
+        deck: state.currentDeck,
+        currentSlideIndex: state.currentIndex,
+        chatHistory: state.chatHistory,
+        provider,
+        localBaseUrl,
+        apiKey,
+        model
+      });
+
+      // Push snapshot for Undo
+      state.deckHistory.push(JSON.parse(JSON.stringify(state.currentDeck)));
+      els.btnUndoRevision.classList.remove('hidden');
+
+      state.chatHistory.push({
+        role: 'system-update',
+        content: `${result.changeSummary}\n（已同步更新簡報預覽與 .pptx 匯出內容，隨時可點右上角「↩ 復原」）`
+      });
+
+      loadDeck(result.revisedDeck, {
+        preserveChat: true,
+        targetSlideIndex: result.updatedSlideIndex
+      });
+      renderChatMessages();
+      showToast(`✅ 簡報已依對話修正完成（已切換至 Slide ${result.updatedSlideIndex + 1}）`);
+    } catch (err) {
+      state.chatHistory.push({ role: 'assistant', content: `⚠️ 修正簡報失敗：${err.message}` });
+      renderChatMessages();
+      showToast(`修正失敗：${err.message}`);
+    } finally {
+      setChatBusy(false);
+    }
+  }
+
+  function handleUndoRevision() {
+    if (state.deckHistory.length === 0) return;
+    const prevDeck = state.deckHistory.pop();
+    if (state.deckHistory.length === 0) {
+      els.btnUndoRevision.classList.add('hidden');
+    }
+    state.chatHistory.push({ role: 'system-update', content: '已復原至修改前的簡報版本。' });
+    loadDeck(prevDeck, { preserveChat: true, targetSlideIndex: state.currentIndex });
+    renderChatMessages();
+    showToast('↩ 已復原上一次簡報修改');
   }
 
   // ---------- Form Submit (Run Live Agent) ----------
@@ -517,6 +741,12 @@
     initChips();
     initDropZone();
     initCsvDropZone();
+    initSlideScalingAndSwipe();
+
+    els.btnToggleSidebar.addEventListener('click', () => {
+      els.sidebar.classList.toggle('mobile-collapsed');
+      requestAnimationFrame(fitSlideCanvas);
+    });
 
     els.form.addEventListener('submit', handleGenerate);
     els.btnLoadDemo.addEventListener('click', () => {
@@ -531,6 +761,30 @@
     els.btnPrevSlide.addEventListener('click', () => goToSlide(state.currentIndex - 1));
     els.btnNextSlide.addEventListener('click', () => goToSlide(state.currentIndex + 1));
     els.btnToggleNotes.addEventListener('click', () => els.notesPanel.classList.toggle('hidden'));
+    els.btnToggleChat.addEventListener('click', () => {
+      els.chatPanel.classList.toggle('hidden');
+      requestAnimationFrame(fitSlideCanvas);
+    });
+    els.btnCloseChat.addEventListener('click', () => {
+      els.chatPanel.classList.add('hidden');
+      requestAnimationFrame(fitSlideCanvas);
+    });
+    els.chatForm.addEventListener('submit', handleSendChat);
+    els.chatInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        handleSendChat();
+      }
+    });
+    document.querySelectorAll('.chat-chip').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        els.chatInput.value = chip.dataset.prompt || '';
+        els.chatInput.focus();
+      });
+    });
+    els.btnApplyChatRevision.addEventListener('click', handleApplyChatRevision);
+    els.btnUndoRevision.addEventListener('click', handleUndoRevision);
+
     els.btnDownloadPptx.addEventListener('click', handleDownloadPptx);
     els.btnExportJson.addEventListener('click', handleExportJson);
 
