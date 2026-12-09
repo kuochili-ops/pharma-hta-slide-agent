@@ -1,0 +1,1215 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>台灣「搶優先」藥品開發八大分類篩選與 PharmaHTA AI 決策導覽</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    .tab-btn[data-active="true"] {
+      background: var(--primary);
+      color: var(--primary-foreground);
+      border-color: var(--primary);
+    }
+    .pill-btn[data-active="true"] {
+      background: var(--primary);
+      color: var(--primary-foreground);
+      border-color: var(--primary);
+    }
+    .decision-approve[data-selected="true"] {
+      background: var(--success);
+      color: #ffffff;
+      border-color: var(--success);
+    }
+    .decision-hold[data-selected="true"] {
+      background: var(--warning);
+      color: #111827;
+      border-color: var(--warning);
+    }
+    .decision-skip[data-selected="true"] {
+      background: var(--error);
+      color: #ffffff;
+      border-color: var(--error);
+    }
+  </style>
+<style>:root{--background:#f1f5f9;--content:#f8fafc;--card:#ffffff;--sidebar:#ffffff;--card-border:#e2e8f0;--border:#cbd5e1;--foreground:#0f172a;--muted-foreground:#475569;--placeholder:#94a3b8;--primary:#0284c7;--primary-foreground:#ffffff;--secondary:#e2e8f0;--secondary-foreground:#0f172a;--accent:#0ea5e9;--success:#059669;--warning:#f59e0b;--error:#dc2626;} body{font-family:'Inter','Noto Sans TC','Microsoft JhengHei',sans-serif;}</style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
+  <div class="max-w-6xl mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-4">
+
+    <!-- Header -->
+    <header class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 space-y-3">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div class="space-y-1 min-w-0">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[var(--primary)] text-[var(--primary-foreground)]">
+              2026-12 台灣選品決策系統
+            </span>
+            <span class="text-xs text-[var(--muted-foreground)]">8 大類別・27 項查核標的・銜接 PharmaHTA AI</span>
+          </div>
+          <h1 class="text-lg sm:text-xl font-bold tracking-tight text-[var(--foreground)]">
+            台灣「搶優先」藥品開發篩選與 PharmaHTA AI 決策導覽
+          </h1>
+          <p class="text-xs sm:text-sm text-[var(--muted-foreground)]">
+            依台灣 TFDA 法規、健保第 2 類新藥（2A／2B）核價邏輯與 US FDA PSG 開發門檻逐項審閱；每項說明最底部皆可一鍵拍板是否送入 <strong>PharmaHTA AI</strong> 產出 9 頁台灣開發評估報告。
+          </p>
+        </div>
+
+        <!-- Decision Summary Box -->
+        <div class="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
+          <button id="btnOpenQueue" type="button"
+            class="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 transition cursor-pointer">
+            <span>🚀 已選定進 PharmaHTA AI</span>
+            <span id="queueCountBadge" class="inline-flex items-center justify-center min-w-[22px] h-5 px-1.5 rounded-full bg-black/20 text-xs font-bold">0</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Status Counters -->
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-[var(--border)] text-xs">
+        <div class="bg-[var(--content)] border border-[var(--card-border)] rounded-lg px-3 py-2 flex items-center justify-between">
+          <span class="text-[var(--muted-foreground)]">🚀 進入 PharmaHTA AI</span>
+          <strong id="statApprove" class="text-sm font-bold text-[var(--success)]">0</strong>
+        </div>
+        <div class="bg-[var(--content)] border border-[var(--card-border)] rounded-lg px-3 py-2 flex items-center justify-between">
+          <span class="text-[var(--muted-foreground)]">⏸️ 保留觀察</span>
+          <strong id="statHold" class="text-sm font-bold text-[var(--warning)]">0</strong>
+        </div>
+        <div class="bg-[var(--content)] border border-[var(--card-border)] rounded-lg px-3 py-2 flex items-center justify-between">
+          <span class="text-[var(--muted-foreground)]">✕ 暫不評估</span>
+          <strong id="statSkip" class="text-sm font-bold text-[var(--error)]">0</strong>
+        </div>
+        <div class="bg-[var(--content)] border border-[var(--card-border)] rounded-lg px-3 py-2 flex items-center justify-between">
+          <span class="text-[var(--muted-foreground)]">⏳ 待審查</span>
+          <strong id="statPending" class="text-sm font-bold text-[var(--foreground)]">27</strong>
+        </div>
+      </div>
+    </header>
+
+    <!-- Primary Navigation Tabs -->
+    <nav class="flex items-center gap-2 overflow-x-auto pb-1" role="tablist">
+      <button type="button" class="tab-btn whitespace-nowrap px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] cursor-pointer transition" data-tab="rationale" data-active="true">
+        1. 🧭 八大分類理由與核價邏輯
+      </button>
+      <button type="button" class="tab-btn whitespace-nowrap px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] cursor-pointer transition" data-tab="review" data-active="false">
+        2. 🎯 逐項說明與 PharmaHTA AI 決策（27 項）
+      </button>
+      <button type="button" class="tab-btn whitespace-nowrap px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] cursor-pointer transition" data-tab="table" data-active="false">
+        3. 📊 各類品項總表
+      </button>
+    </nav>
+
+    <!-- TAB 1: Category Rationales -->
+    <section id="view-rationale" class="space-y-4">
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2">
+        <h2 class="text-sm sm:text-base font-bold text-[var(--foreground)]">為什麼必須分成 8 大類別？（台灣 TFDA × 健保第 2 類新藥核心邏輯）</h2>
+        <p class="text-xs sm:text-sm text-[var(--muted-foreground)] leading-relaxed">
+          台灣藥品立項同時受制於 <strong>TFDA 查驗登記（資料專屬期、專利連結 P4、銜接性試驗 BSE）</strong> 與 <strong>健保核價制度（第 2A／2B 類臨床改善判定、十國藥價中位數上限與 ≤5 國 Q4 重審、近 5 年核價參考品、國產 API ＋10% 獎勵）</strong>。
+          若把「第一學名藥」與「四新 505(b)(2)」或「A10 單國新藥」混在一起排序，會錯估開發時程與健保核價天花板。點擊下方任一分類即可直接檢視該類品項並逐一決策。
+        </p>
+      </div>
+      <div id="categoryGrid" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
+    </section>
+
+    <!-- TAB 2: Item-by-Item Review & Decision -->
+    <section id="view-review" class="hidden space-y-3">
+      <!-- Filter Controls -->
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3 sm:p-4 space-y-3">
+        <div class="flex flex-col sm:flex-row sm:items-center gap-2">
+          <input id="searchInput" type="search" placeholder="🔍 搜尋成分、品名、KEGG ID、適應症或 FDA PSG 關鍵字..."
+            class="w-full sm:flex-1 px-3 py-2 rounded-lg text-xs sm:text-sm bg-[var(--content)] border border-[var(--border)] text-[var(--foreground)] placeholder-[var(--placeholder)] focus:outline-none focus:border-[var(--primary)]" />
+          <div class="flex flex-wrap items-center gap-2 shrink-0">
+            <select id="tierFilter" class="px-2.5 py-2 rounded-lg text-xs bg-[var(--content)] border border-[var(--border)] text-[var(--foreground)]">
+              <option value="all">全部層級 (Tier 1-3)</option>
+              <option value="Tier 1">僅看 Tier 1（最高優先）</option>
+              <option value="Tier 2">僅看 Tier 2（策略主力）</option>
+              <option value="Tier 3">僅看 Tier 3（利基／授權）</option>
+            </select>
+            <select id="decisionFilter" class="px-2.5 py-2 rounded-lg text-xs bg-[var(--content)] border border-[var(--border)] text-[var(--foreground)]">
+              <option value="all">全部決策狀態</option>
+              <option value="pending">⏳ 僅看待審查</option>
+              <option value="approve">🚀 已決定進入 PharmaHTA AI</option>
+              <option value="hold">⏸️ 保留觀察</option>
+              <option value="skip">✕ 暫不評估</option>
+            </select>
+            <button id="btnToggleFocusMode" type="button"
+              class="px-3 py-2 rounded-lg text-xs font-semibold border border-[var(--border)] bg-[var(--secondary)] text-[var(--secondary-foreground)] cursor-pointer hover:opacity-90">
+              📖 切換為逐頁精審模式
+            </button>
+          </div>
+        </div>
+
+        <!-- Category Filter Strip -->
+        <div id="catFilterStrip" class="flex items-center gap-1.5 overflow-x-auto pb-1"></div>
+
+        <!-- Result Counter + Stepper (visible in focus mode) -->
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border)] text-xs text-[var(--muted-foreground)]">
+          <span id="reviewCountLabel">顯示 27 / 27 項</span>
+          <div id="focusStepper" class="hidden items-center gap-2">
+            <button id="btnPrevItem" type="button" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--content)] text-[var(--foreground)] cursor-pointer hover:opacity-80">← 上一項</button>
+            <span id="focusCounter" class="font-mono font-semibold text-[var(--foreground)]">1 / 27</span>
+            <button id="btnNextItem" type="button" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--content)] text-[var(--foreground)] cursor-pointer hover:opacity-80">下一項 →</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Cards Container -->
+      <div id="cardsContainer" class="space-y-3"></div>
+    </section>
+
+    <!-- TAB 3: Master Table -->
+    <section id="view-table" class="hidden space-y-3">
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl overflow-hidden">
+        <div class="px-4 py-3 border-b border-[var(--border)] flex flex-wrap items-center justify-between gap-2">
+          <h2 class="text-sm font-bold text-[var(--foreground)]">全 27 項候選品總表（點擊任一列可直達該項深度說明與決策按鈕）</h2>
+          <span class="text-xs text-[var(--muted-foreground)]">依類別 1 → 類別 8 排序</span>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr class="bg-[var(--content)] border-b border-[var(--border)] text-[var(--muted-foreground)]">
+                <th class="py-2.5 px-3 font-semibold whitespace-nowrap">編號</th>
+                <th class="py-2.5 px-3 font-semibold whitespace-nowrap">分類</th>
+                <th class="py-2.5 px-3 font-semibold whitespace-nowrap">成分（原廠品名）</th>
+                <th class="py-2.5 px-3 font-semibold whitespace-nowrap">KEGG</th>
+                <th class="py-2.5 px-3 font-semibold min-w-[180px]">主要適應症</th>
+                <th class="py-2.5 px-3 font-semibold whitespace-nowrap">全球規模</th>
+                <th class="py-2.5 px-3 font-semibold whitespace-nowrap">層級</th>
+                <th class="py-2.5 px-3 font-semibold whitespace-nowrap">決策狀態</th>
+              </tr>
+            </thead>
+            <tbody id="masterTableBody" class="divide-y divide-[var(--border)]"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Decision Queue Modal -->
+    <div id="queueModal" class="hidden fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-3 sm:p-6">
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden shadow-2xl">
+        <div class="px-4 py-3 border-b border-[var(--border)] flex items-center justify-between gap-2">
+          <div>
+            <h3 class="text-sm sm:text-base font-bold text-[var(--foreground)]">🚀 已決定進入 PharmaHTA AI 評估架構清單</h3>
+            <p class="text-xs text-[var(--muted-foreground)]">可直接點擊單項開啟 PharmaHTA AI，或複製批次指令貼回對話框由我產出 9 頁報告＋.pptx</p>
+          </div>
+          <button id="btnCloseQueue" type="button" class="px-2.5 py-1 rounded-lg border border-[var(--border)] text-xs cursor-pointer hover:opacity-80">✕ 關閉</button>
+        </div>
+
+        <div id="queueList" class="p-4 overflow-y-auto space-y-2.5 flex-1"></div>
+
+        <div class="px-4 py-3 border-t border-[var(--border)] bg-[var(--content)] flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-2">
+            <button id="btnCopyBatchPrompt" type="button" class="px-3.5 py-2 rounded-lg text-xs font-semibold bg-[var(--primary)] text-[var(--primary-foreground)] cursor-pointer hover:opacity-90">
+              📋 複製批次指令給 Antigravity 執行 PharmaHTA AI
+            </button>
+            <button id="btnExportDecisions" type="button" class="px-3 py-2 rounded-lg text-xs font-semibold border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] cursor-pointer hover:opacity-80">
+              ⬇ 匯出決策 JSON
+            </button>
+          </div>
+          <button id="btnClearDecisions" type="button" class="px-2.5 py-1.5 rounded-lg text-xs text-[var(--error)] border border-[var(--border)] cursor-pointer hover:opacity-80">
+            重設全部決策
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Toast -->
+    <div id="toast" class="hidden fixed bottom-4 right-4 z-50 px-4 py-2.5 rounded-lg text-xs font-semibold bg-[var(--foreground)] text-[var(--background)] shadow-lg"></div>
+  </div>
+
+  <script>
+    const PHARMA_HTA_ONLINE_URL = 'index.html';
+    const STORAGE_KEY = 'pharma_portfolio_decisions_2026_v1';
+
+    const CATEGORIES = [
+      {
+        id: 'cat1',
+        code: '類別 1',
+        short: '資料專屬權/專利將屆',
+        title: '台灣已上市，但資料專屬權／專利將屆（第一學名藥首仿）',
+        rationale: '原廠已在台灣教育完市場並取得健保給付、處方量與藥費規模高度透明。鎖定 NCE 5 年／新適應症 3 年資料專屬期與核心專利 2026–2028 到期視窗，搶攻台灣第一家學名藥，拿最高初期健保價與市佔紅利。',
+        regulatory: '學名藥 BA/BE 查驗登記＋西藥專利連結；首件 P4 挑戰成功享 +10% 藥價加算與 12 個月銷售專屬期。'
+      },
+      {
+        id: 'cat2-1',
+        code: '類別 2-1',
+        short: '台未上市・A10≥2國',
+        title: '主成分台灣未上市，十大先進國已有 ≥ 2 國上市（一類）',
+        rationale: '國際臨床地位已獲至少兩個藥業先進國驗證，但原廠因台灣市場規模或健保核價預期遲未引進。搶先切入可拿台灣首張該成分藥證、避開原廠長期盤踞。',
+        regulatory: '符合 TFDA 銜接性試驗免除（BSE Waiver）評估條件（有日本 PMDA 數據最有利）＋具多國十國藥價支撐；必查 TIPO 台灣專利是否空白。'
+      },
+      {
+        id: 'cat2-2',
+        code: '類別 2-2',
+        short: '台未上市・A10僅1國',
+        title: '主成分台灣未上市，十大先進國僅 1 國上市（二類）',
+        rationale: '與 2-1 區隔之主因在於風險結構不同：單一先進國核准時競品極少，適合超前卡位、追蹤第二國核准或洽談區域授權；日本單國核准更自帶東亞族群數據優勢。',
+        regulatory: '健保若查有藥價國 ≤ 5 國，次年起每年 Q4 須定期十國藥價複審；美國單國核准須防範 TFDA 要求補做東亞橋接 PK。'
+      },
+      {
+        id: 'cat3',
+        code: '類別 3',
+        short: '國外有四新 505(b)(2)',
+        title: '主成分台灣已上市，但國外已有新適應症、新劑型、新複方、新劑量',
+        rationale: '舊劑型學名藥多已紅海化，改切入國外已驗證之「四新」改良新藥，可走 505(b)(2) 跳脫一般學名藥八折天花板與殺價框架，創造高毛利差異化。',
+        regulatory: '核心在爭取健保第 2A 類（中等臨床改善），療效／安全／方便性／兒科各項最高 +15% 加算；須防範被打成 2B 或複方「單方加總×70%」折算。'
+      },
+      {
+        id: 'cat4',
+        code: '類別 4',
+        short: '領證未進健保/退出',
+        title: '台灣已領證但原廠未進健保／未上市／撤出台灣',
+        rationale: '原廠雖已領有 TFDA 藥證，但因健保核價不如預期只走高價自費、遲未鋪貨或撤台。台灣藥廠憑在地成本優勢可搶平價自費、重新敲門健保或接棒缺藥市場。',
+        regulatory: '結合 2026 台灣藥物韌性、必要藥品與藥品輪替政策；須先診斷原廠未納保係「價格談不攏」抑或「BIA 過大遭限縮」。'
+      },
+      {
+        id: 'cat5',
+        code: '類別 5',
+        short: '長期專案進口轉首證',
+        title: '台灣長期依賴「專案進口」之藥品轉常規首證',
+        rationale: '國內醫學中心已經透過《藥事法》第 48-2 條專案進口實際開立使用，代表臨床剛性需求 100% 已被驗證卻無常規藥證，搶首張常規證可直接承接既定處方量。',
+        regulatory: '適用藥事法 48-2 條銜接實務；若自研 BE 門檻過高（如局部作用臨床終點），優先引進海外成熟 dossier 取證。'
+      },
+      {
+        id: 'cat6',
+        code: '類別 6',
+        short: '複雜劑型/特殊產線',
+        title: '過專利多年仍 0–1 家學名藥之高門檻複雜劑型／特殊產線',
+        rationale: '聚焦預充填針劑（PFS）、長效針劑（LAI）、穿皮貼片、軟霧／乾粉吸入劑（SMI/DPI）、鼻噴劑與高活性（HPC）腫瘤線，靠技術與設備護城河長期保有高毛利。',
+        regulatory: '高度契合本機檔案盤點之新豐 PFS、新豐二 HPC、鼻腔給藥與吸入器研究基礎；嚴格依循 US FDA 複雜劑型 PSG 體外特性比對或穩態 BE。'
+      },
+      {
+        id: 'cat78',
+        code: '類別 7 & 8',
+        short: '自創改良 / 國產 API',
+        title: '台灣自創痛點 505(b)(2) ＆ 國產 API 垂直整合政策加算',
+        rationale: '類別 7 針對高齡吞嚥／管灌／兒科痛點自創口溶膜或鼻噴（如本機 75+ CNS 鼻部給藥清單）；類別 8 善用台灣本土／集團原料藥（如 CCSB、台耀）垂直整合。',
+        regulatory: '類別 7 爭取健保 2A 方便／兒科最高 +15% 加算；類別 8 疊加「國產原料藥 +10%／國內製造 +10%」健保政策紅利。'
+      }
+    ];
+
+    const CANDIDATES = [
+      // Cat 1
+      {
+        id: '1-1', catId: 'cat1', secondary: '', tier: 'Tier 1', legacy: false,
+        name: 'Ruxolitinib', brand: 'Jakavi 捷可衛 / Jakafi', kegg: 'D09960',
+        indication: '骨髓纖維化（MF）、真性紅血球增多症（PV）、移植物抗宿主病（GVHD）',
+        dosage: 'IR 口服錠（5–25mg）；2026/5 美國新核准 Jakafi XR（11–55mg QD）＋外用乳膏 Opzelura',
+        globalSales: '~$5.9B（美/歐/日）', a10Status: 'A10 全面上市；學名藥市佔 0%（美專利至 ~2028 底）',
+        twStatus: '健保已給付；核心專利 I410407 至 2027/11，尚無學名藥',
+        analog: 'Fedratinib / Momelotinib',
+        whyPick: '全名單「市場規模 × 開發性價比」第 1 名！全球 $5.9B 超級重磅、台灣健保給付明確、專利於 2027 年 11 月屆滿且目前尚無學名藥上市，搶台灣第一學名藥紅利極大。',
+        fdaPsg: 'IR 錠劑 FDA PSG 提供 BCS Biowaiver（免體內 BE）或單次空腹 PK BE 選項 → 臨床 BE 風險與成本極低。',
+        cmcBarrier: '一般口服固體製劑門檻低；但原廠 2026/5 已獲美 FDA 核准一日一次 Jakafi XR，建議同步評估 IR 首仿＋XR 防禦佈局。',
+        twRegBarrier: '須立即核對 TFDA 專利連結系統是否有競爭者搶先提 P4 宣告，鎖定 2027/11 首波取證。'
+      },
+      {
+        id: '1-2', catId: 'cat1', secondary: '', tier: 'Tier 1', legacy: false,
+        name: 'Sacubitril / Valsartan', brand: 'Entresto 健安心', kegg: 'D10226',
+        indication: '慢性心臟衰竭（HFrEF / HFmrEF）、兒童症狀性心衰竭',
+        dosage: '膜衣錠（24/26、49/51、97/103mg）；近期新增 Entresto Sprinkle 口服微粒膠囊',
+        globalSales: '~$7.75B（美/歐/日/中）', a10Status: '美 2025–2026 已有多家學名藥獲批侵蝕；歐日跟進',
+        twStatus: '台灣健保心衰竭藥費超大基數；核心專利 I418348 至 2028/11，尚無學名藥',
+        analog: 'Valsartan / Dapagliflozin',
+        whyPick: '心血管單品之王（$7.75B），台灣健保心衰竭處方量極為龐大；因美國 2025–2026 已有學名藥上市，上游 API 與共晶迴避製程已完全成熟，可精準卡位台灣 2028/11 首仿。',
+        fdaPsg: '97/103 mg 最高劑量須做 2 項單劑雙交叉體內 PK BE（空腹＋餐後），同步測定 Sacubitril 與 Valsartan。',
+        cmcBarrier: '雙成分超分子複合物（共晶）具高吸濕性，需控管安定性與無晶型專利衝突之鹽類／物理混合處方。',
+        twRegBarrier: '台灣專利保護至 2028/11；競爭熱度高，搶「首批送件／首仿 P4」是決定市佔與健保價的關鍵。'
+      },
+      {
+        id: '1-3', catId: 'cat1', secondary: '', tier: 'Tier 1', legacy: false,
+        name: 'Palbociclib', brand: 'Ibrance 愛乳適', kegg: 'D10372',
+        indication: 'HR 陽性／HER2 陰性局部晚期或轉移性乳癌',
+        dosage: '原廠已由膠囊全面轉換為膜衣錠（75、100、125mg），不需隨餐',
+        globalSales: '~$4.12B（美/歐/日）', a10Status: 'A10 全面上市；學名藥市佔 0%（2027 LOE）',
+        twStatus: '健保已給付乳癌標靶；尚無學名藥上市，2027 年進入首仿窗',
+        analog: 'Ribociclib (Kisqali) / Abemaciclib (Verzenio)',
+        whyPick: '乳癌口服標靶重磅（$4.12B），台灣健保長期給付且尚無學名藥；原廠已完成膠囊轉膜衣錠且無更新劑型分流，開發目標明確。',
+        fdaPsg: '須留意空腹／餐後 BE 及與抑酸劑併用下之 pH 溶離敏感度（選擇開發膜衣錠可大幅降低胃酸 pH 變異風險）。',
+        cmcBarrier: '高活性抗癌口服固體製劑（需適當密閉防護）與游離鹼粒徑／溶離控制。',
+        twRegBarrier: '須留意健保近年對 CDK4/6i（Kisqali / Verzenio）競品轉移趨勢及 TFDA 專利連結 P4 動態。'
+      },
+      {
+        id: '1-4', catId: 'cat1', secondary: '兼類別 6（ASD 製程）', tier: 'Tier 2', legacy: false,
+        name: 'Olaparib', brand: 'Lynparza 令癌莎', kegg: 'D09730',
+        indication: 'BRCA／HRD 相關卵巢癌維持治療、HER2- 乳癌、轉移性胰臟癌、攝護腺癌',
+        dosage: '已淘汰膠囊，全面為非晶質固體分散體（ASD）膜衣錠（100、150mg）',
+        globalSales: '~$3.8B（美/歐/日/中）', a10Status: '美（2027–31）／歐（SPC ~2029）市佔 0%；日早期窗開啟',
+        twStatus: '健保已給付多項癌種（事前審查），尚無學名藥',
+        analog: 'Niraparib (Zejula)',
+        whyPick: '跨四大癌種 $3.8B PARP 抑制劑；因製劑與臨床 BE 門檻較高，能自然淘汰低端學名藥競品，一旦突破可享高毛利護城河。',
+        fdaPsg: 'FDA 建議涉及癌症病患穩態交叉體內 BE（非一般健康受試者單劑試驗），收案與臨床執行難度與費用均高。',
+        cmcBarrier: '需克服非晶質固體分散體（ASD／熱熔擠出 HME）製程與長期貯存防再結晶安定性難題。',
+        twRegBarrier: 'AZ 在台積極佈局製劑與適應症次級專利，需完整進行 FTO 專利迴避分析。'
+      },
+      {
+        id: '1-5', catId: 'cat1', secondary: '', tier: 'Tier 2', legacy: true,
+        name: 'Opicapone', brand: 'Ongentys 歐健體斯', kegg: 'D10825',
+        indication: '巴金森氏症（作為 Levodopa/DDCI 輔助治療藥效終期波動）',
+        dosage: '50 mg 硬膠囊（一日一次）',
+        globalSales: '歐美日穩健成長（第三代 COMT 抑制劑）', a10Status: 'A10 多國上市（歐 2016、美/日 2020）；學名藥 0%',
+        twStatus: '2021/11 納入健保（BC27952100）；5 年 NCE 資料專屬期剛好於 2026 屆滿',
+        analog: 'Entacapone (Comtan)',
+        whyPick: '【舊案復活】出現在本機 2022 舊清單！2021 年底納入台灣健保，依台灣 5 年資料專屬權剛好在 2026 年屆滿，且一日一次顯著優於傳統 Entacapone。',
+        fdaPsg: '標準口服硬膠囊 PK BE 路徑（須留意高變異性藥物 HVD 統計設計）。',
+        cmcBarrier: '極微溶小分子口服膠囊，重點在微粉化粒徑與體外溶離曲線匹配。',
+        twRegBarrier: '資料專屬期 2026 屆滿不等於化合物／晶型專利到期，須立即核對 TFDA 專利連結登載之專利到期日與 P4 機會。'
+      },
+
+      // Cat 2-1
+      {
+        id: '2A-1', catId: 'cat2-1', secondary: '', tier: 'Tier 2', legacy: false,
+        name: 'Cariprazine', brand: 'Vraylar / Reagila', kegg: 'D09876',
+        indication: '思覺失調症、第一型雙極性疾患（躁期／混合期／鬱期）、重度憂鬱症（MDD）輔助',
+        dosage: '硬膠囊（1.5、3、4.5、6mg）；近期新增兒科滴定低劑量 0.5 / 0.75mg',
+        globalSales: '~$3.3B–$3.5B（美/歐）', a10Status: '美 2015、歐 2017、英/加/澳（A10 ≥5國，上市 >10年）；學名藥 0%',
+        twStatus: '曾在台做多國三期試驗，但至今尚未取得常規 TFDA 藥證與健保給付',
+        analog: 'Brexpiprazole (Rexulti) / Lurasidone (Latuda)',
+        whyPick: '國外年銷 $3.3B+ 超級重磅 CNS 藥物、A10 上市已滿 10 年（符合 TFDA 十年舊藥新證審查架構），台灣卻完全空白，臨床對負性症狀與雙極鬱期需求極強。',
+        fdaPsg: '僅 1 項 1.5 mg 空腹 PK BE；惟活性代謝物 DDCAR 半衰期極長，FDA 建議採長洗脫期或平行試驗設計（受試者數較多）。',
+        cmcBarrier: '低劑量（0.5–6 mg）硬膠囊之含量均一性控制。',
+        twRegBarrier: '須查 TIPO 台灣專利是否存續（決定自研首發或區域授權引進）；因尚未在日本廣泛上市，須確認既有亞裔／台灣三期數據是否足以申請 BSE 免除。'
+      },
+      {
+        id: '2A-2', catId: 'cat2-1', secondary: '', tier: 'Tier 2', legacy: false,
+        name: 'Cenobamate', brand: 'Xcopri / Ontozry', kegg: 'D11150',
+        indication: '成人局部性（局灶性）癲癇發作／難治型癲癇輔助治療',
+        dosage: '膜衣錠（12.5–200mg；仿單允許壓碎混水或經鼻胃管給藥）',
+        globalSales: '$500M+（年增 >40%，美/歐高速成長）', a10Status: '美 2019、歐 2021、英/瑞/加（A10 ≥5國，日本送件中）；學名藥 0%',
+        twStatus: '尚未取得常規 TFDA 藥證與健保給付',
+        analog: 'Brivaracetam (Briviact) / Lacosamide (Vimpat)',
+        whyPick: '全球成長最快的第三代抗癲癇藥，難治型癲癇「完全無發作率」具顯著臨床優勢，極有機會取得台灣健保第 2A 類（中等臨床改善）核價。',
+        fdaPsg: '1 項 12.5 mg 空腹 PK BE，FDA 允許以 AUC0-72h 截斷取代 AUC0-t 大幅省時；須嚴格排除家族性短 QTc 與嚴重皮疹風險受試者。',
+        cmcBarrier: '標準口服膜衣錠，製程單純（多規格 12.5–200 mg 等比例處方）。',
+        twRegBarrier: '可追蹤日本 Ono 合作審查之東亞數據作為台灣 BSE 免除佐證；須先清查台灣專利狀態決定授權代理或長線首仿。'
+      },
+      {
+        id: '2A-3', catId: 'cat2-1', secondary: '', tier: 'Tier 2', legacy: true,
+        name: 'Suvorexant', brand: 'Belsomra', kegg: 'D10328',
+        indication: '成人失眠症（雙重食慾素受體拮抗劑 DORA，非傳統成癮性安眠藥）',
+        dosage: '膜衣錠（5、10、15、20mg）',
+        globalSales: '美／日／澳成熟穩定市場', a10Status: '美（2014）、日（2014）、澳 ≥3 國上市逾 12 年',
+        twStatus: '未取得台灣 TFDA 藥證（台目前僅核准同類 Dayvigo / Quviviq 自費）',
+        analog: 'Lemborexant (Dayvigo) / Daridorexant (Quviviq)',
+        whyPick: '【舊案復活】美日澳上市已滿 12 年（符合 TFDA 十年新成分審查重點）且具備最完整日本東亞數據；台灣 DORA 自費失眠市場快速擴張卻缺此始祖成分。',
+        fdaPsg: '口服膜衣錠體內 PK BE（無晶型與溶離控制；MSD 採固體分散體提升溶離）。',
+        cmcBarrier: '難溶性分子之固體分散體製程控制，避免溶離不足。',
+        twRegBarrier: '台灣健保對非傳統安眠藥給付保守，且場上已有 Dayvigo / Quviviq 兩款自費競品，需評估平價自費或鼻噴／口溶改良差異化。'
+      },
+      {
+        id: '2A-4', catId: 'cat2-1', secondary: '兼類別 5（長期專案進口）', tier: 'Tier 3', legacy: false,
+        name: 'Rifaximin', brand: 'Xifaxan / Normix', kegg: 'D02554',
+        indication: '預防顯性肝性腦病變（HE）復發、腹瀉型大腸激躁症（IBS-D）、SIBO',
+        dosage: '200 mg、550 mg 口服膜衣錠（局部作用腸道抗生素）',
+        globalSales: '~$1.5B–$2.1B（美/歐/日）', a10Status: 'A10 ≥6 國上市 10–20 年（含日 2016）；美歐訴訟防守中',
+        twStatus: '無常規 TFDA 藥證、健保未給付，醫院長期依賴專案進口',
+        analog: 'Lactulose / Neomycin（現行健保低價替代）',
+        whyPick: '台灣肝病與肝性腦病變臨床痛點極為明確，醫院早已長期專案進口使用（需求 100% 驗證），搶第一張常規藥證可直接無痛承接既有處方！',
+        fdaPsg: '全名單 BE 門檻最高：達 Q1/Q2 仍須 4 項體內 PK（空腹／餐後）＋比較溶離；非 Q1/Q2 須追加比較性臨床終點 BE。',
+        cmcBarrier: 'Rifaximin 晶型 α（Polymorph α）極為敏感，微幅轉晶即會顯著改變全身吸收率。',
+        twRegBarrier: '不建議從零自研臨床終點 BE；最佳策略為引進已具歐／日成熟 dossier 之海外藥廠合作領證（搭配藥事法 48-2 實務）。'
+      },
+      {
+        id: '2A-5', catId: 'cat2-1', secondary: '兼類別 8（本土 API）', tier: 'Tier 3', legacy: false,
+        name: 'Patiromer', brand: 'Veltassa', kegg: 'D11037',
+        indication: '成人及 12–17 歲青少年高血鉀症（協助 CKD／心衰竭患者維持 RAASi 治療）',
+        dosage: '口服懸浮液用散劑（8.4g、16.8g、25.2g；EMA 新增兒科 1g 小包裝）',
+        globalSales: '$550M–$620M（美/歐/日）', a10Status: 'A10 ≥6 國上市逾 10 年（含日）；學名藥 0%',
+        twStatus: '台灣無原廠常規商品化，但本土原料藥廠（如台耀）已有成熟 API 能量',
+        analog: 'Sodium Zirconium Cyclosilicate (Lokelma)',
+        whyPick: '台灣慢性腎臟病（CKD）盛行率全球前段，高血鉀長期管理剛性需求大，且具備「台灣本土 API 供應＋國產原料藥 +10% 加算」優勢。',
+        fdaPsg: '非全身吸收交聯高分子陽離子交換樹脂，不適用傳統血中 PK BE，須執行體外鉀離子結合動力學／平衡與物化特性比對。',
+        cmcBarrier: '高分子粒徑、交聯度、鈣-山梨醇反離子比例與體外離子交換動力學精準控制。',
+        twRegBarrier: '台灣已有同類 Lokelma 作為核價參考品（有助拉高參考價錨點），須確認與 Lokelma 之健保給付條件競爭與專利期。'
+      },
+
+      // Cat 2-2
+      {
+        id: '2B-1', catId: 'cat2-2', secondary: '', tier: 'Tier 2', legacy: false,
+        name: 'Lumateperone', brand: 'Caplyta', kegg: 'D11170',
+        indication: '思覺失調症、雙極性疾患鬱期、重度憂鬱症（MDD）輔助治療',
+        dosage: '口服硬膠囊（10.5、21、42mg）',
+        globalSales: '$500M–$600M+（美國高速成長，奔向十億美元）', a10Status: 'A10 目前僅美國 FDA 核准（2019/2021）；學名藥 0%',
+        twStatus: '尚未取得台灣 TFDA 藥證與健保給付',
+        analog: 'Lurasidone (Latuda) / Brexpiprazole (Rexulti)',
+        whyPick: '代謝副作用（體重增加）與錐體外症狀顯著優於傳統抗精神病藥，商業動能極強且具高 2A 改善潛力，FDA BE 路徑極單純。',
+        fdaPsg: 'PSG_209500 僅要求 1 項 42 mg 空腹 PK BE（低劑量可申請 Biowaiver），BE 難度低。',
+        cmcBarrier: '標準口服膠囊，API 合成與製程可控。',
+        twRegBarrier: 'A10 僅美國上市，缺東亞族群數據恐須在台補做橋接 PK，且會觸發健保「≤5 國每年 Q4 藥價重審」；優先作區域授權與長線首仿追蹤。'
+      },
+      {
+        id: '2B-2', catId: 'cat2-2', secondary: '兼類別 8（CCSB 國產 API）', tier: 'Tier 2', legacy: true,
+        name: 'Plecanatide', brand: 'Trulance', kegg: 'D09948',
+        indication: '成人慢性特發性便秘（CIC）、便秘型大腸激躁症（IBS-C）',
+        dosage: '3 mg 口服胜肽錠劑（GC-C 促效劑）',
+        globalSales: '美國穩健處方市場', a10Status: 'A10 僅美國 FDA 核准（2017）；美國已有專利挑戰',
+        twStatus: '台灣終端無普及學名藥；中化合成（CCSB）已完成 cGMP 胜肽 API 製程放大',
+        analog: 'Linaclotide (Constella) / Prucalopride (Resolor)',
+        whyPick: '【舊案復活＋垂直整合王牌】2018 優先序清單即已列入，2026 查核確認集團／本土中化合成（CCSB）已突破 cGMP 胜肽原料藥放大！可同時搶台灣首發與外銷美國學名藥。',
+        fdaPsg: '局部作用腸道胜肽（極低全身吸收），不適用系統性 PK BE，須循 FDA 局部 GI 體外生物活性／溶離比對要求。',
+        cmcBarrier: '16 胺基酸雙硫鍵折疊胜肽之微量（3 mg）口服錠劑安定性與防降解技術。',
+        twRegBarrier: '台灣已有 Linaclotide 領證（自費）與 Elobixibat（健喬剛領證），宜結合國產 API +10% 優勢同步評估美國外銷與台灣自費市場。'
+      },
+      {
+        id: '2B-3', catId: 'cat2-2', secondary: '', tier: 'Tier 2', legacy: false,
+        name: 'Esaxerenone', brand: 'Minnebro', kegg: 'D10892',
+        indication: '本態性高血壓、糖尿病腎病（非類固醇選擇性 MRA）',
+        dosage: '1.25、2.5、5 mg 口服錠',
+        globalSales: '日本區域主力（第一三共，歐美未上市）', a10Status: 'A10 僅日本 PMDA 核准（2019）；學名藥 0%',
+        twStatus: '尚未取得台灣 TFDA 藥證與健保給付',
+        analog: 'Finerenone (Kerendia) / Eplerenone',
+        whyPick: '日本原廠開發之非類固醇 MRA（高血鉀與男性女乳症副作用低於老藥 Spironolactone），自帶完整日本東亞臨床數據，極契合台灣高血壓與腎病族群。',
+        fdaPsg: '無 US FDA PSG（美國未上市），可對照日本 PMDA 審查報告與標準口服固體 PK BE 設計。',
+        cmcBarrier: '低劑量（1.25–5 mg）一般口服錠，製程單純。',
+        twRegBarrier: '日本原廠專利仍在，實務路徑以「洽談台灣代理／授權引進」為主；健保核價須爭取以近 5 年高價非類固醇 MRA（Kerendia）為參考品，避免被老降壓藥拉低。'
+      },
+      {
+        id: '2B-4', catId: 'cat2-2', secondary: '', tier: 'Tier 2', legacy: false,
+        name: 'Imeglimin', brand: 'Twymeeg', kegg: 'D11807',
+        indication: '第 2 型糖尿病（首創粒線體生物能量雙重機轉 Glimin 類口服藥）',
+        dosage: '500 mg 膜衣錠（一日兩次）',
+        globalSales: '日本（住友）與印度穩定擴張', a10Status: 'A10 僅日本 PMDA 核准（2021）；學名藥 0%',
+        twStatus: '尚未取得台灣 TFDA 藥證與健保給付',
+        analog: 'SGLT2i / DPP-4i 口服降糖藥',
+        whyPick: '全新機轉口服降糖藥（同時促進胰島素分泌＋改善胰島素阻抗），具備完整日本東亞三期臨床數據，台灣糖尿病人口基數龐大。',
+        fdaPsg: '無 US FDA PSG，屬水溶性高劑量（500 mg）口服小分子，PK BE 與溶離設計單純。',
+        cmcBarrier: '高劑量 500 mg 錠劑壓錠性與掩味膜衣。',
+        twRegBarrier: '台灣健保降糖藥已有眾多平價 SGLT2i／DPP-4i，須審慎評估 2A 臨床差異化證據與單國（日本）藥價 Q4 重審風險。'
+      },
+      {
+        id: '2B-5', catId: 'cat2-2', secondary: '', tier: 'Tier 3', legacy: false,
+        name: 'Pimavanserin', brand: 'Nuplazid', kegg: 'D08969',
+        indication: '巴金森氏症相關幻覺與妄想（5-HT2A 反向促效劑）',
+        dosage: '34 mg 膠囊／10 mg 膜衣錠',
+        globalSales: '$500M–$600M+（美國穩定獨佔）', a10Status: 'A10 僅美國 FDA 核准（2016，歐盟撤件）；學名藥 0%',
+        twStatus: '尚未取得台灣 TFDA 藥證與健保給付',
+        analog: 'Quetiapine / Clozapine（Off-label 現行治療）',
+        whyPick: '全球唯一核准且不阻斷多巴胺受體（不惡化巴金森氏症震顫僵硬）之專用藥，台灣神經科臨床無直接競品，單價高、2A 臨床價值明確。',
+        fdaPsg: '標準口服膠囊／錠劑空腹 PK BE（須注意活性代謝物長半衰期與 QT 延長安全性監測）。',
+        cmcBarrier: '一般口服固體製劑，技術門檻低。',
+        twRegBarrier: '因歐盟未過且無東亞數據，TFDA 對 QT 安全性與東亞橋接數據審查會較嚴格，須先核對台灣專利與授權可行性。'
+      },
+
+      // Cat 3
+      {
+        id: '3-1', catId: 'cat3', secondary: '兼類別 6（外用乳膏）', tier: 'Tier 2', legacy: false,
+        name: 'Ruxolitinib 1.5% Cream', brand: 'Opzelura / 台 Lumirix 露美瑞', kegg: 'D09960',
+        indication: '非分節型白斑復色、輕中度異位性皮膚炎（AD，美已擴及 2 歲以上）',
+        dosage: '1.5% 外用 JAK 抑制劑乳膏（延伸自口服 Jakavi）',
+        globalSales: '$678M（2025 年增 +33%）', a10Status: '美/歐/英/瑞（A10 ≥4 國）；學名藥 0%',
+        twStatus: '台僅核准 12 歲以上臉部白斑（全自費），全球最大市場 AD 適應症尚未核准！',
+        analog: 'Tacrolimus 軟膏 / Crisaborole / Dupilumab',
+        whyPick: '可與類別 1 口服 Ruxolitinib 形成雙線聯動！台灣皮膚科異位性皮膚炎（AD）病患龐大，但原廠在台僅領白斑適應症且無健保，AD 外用 JAK 屬明顯缺口。',
+        fdaPsg: 'FDA 乳膏 PSG 提供特性比對路徑（Q1/Q2/Q3 微結構＋IVRT＋人體皮膚 IVPT）免臨床終點。',
+        cmcBarrier: '半固體乳膏微結構（Q3）、流變性、粒徑分布與體外皮膚滲透動力學高度匹配。',
+        twRegBarrier: '外用乳膏配方專利期長於口服化合物專利，須精算 FTO 專利迴避或爭取 AD 適應症授權引進。'
+      },
+      {
+        id: '3-2', catId: 'cat3', secondary: '兼類別 6（外用乳膏/泡沫）', tier: 'Tier 2', legacy: false,
+        name: 'Roflumilast Cream / Foam', brand: 'Zoryve 0.3% / 0.15%', kegg: 'D05744',
+        indication: '斑塊狀乾癬（含皺摺處／頭皮）、脂漏性皮膚炎、輕中度異位性皮膚炎（至 2 歲）',
+        dosage: '0.3% / 0.15% 非類固醇 PDE4 外用乳膏與 0.3% 泡沫劑（延伸自口服 COPD 老藥 Daxas）',
+        globalSales: '$372.1M（2025 年暴衝 +123%）', a10Status: '美／加（A10 ≥2 國）；學名藥 0%',
+        twStatus: '口服老藥曾領證，但外用乳膏／泡沫在台灣完全未領證、未上市',
+        analog: '外用類固醇 / Calcipotriol / Tacrolimus 軟膏',
+        whyPick: '近年全球皮膚科爆發力最強的四新典範（老藥轉外用年增 123%），橫跨三大皮膚科門診、不含類固醇可長期擦臉部皺摺，台灣完全空白！',
+        fdaPsg: 'FDA 已明確開放 Characterization-based BE：Q1/Q2/Q3＋合成膜 IVRT＋人體皮膚 IVPT（AMT 與 Jmax），免做昂貴皮膚科臨床終點試驗！',
+        cmcBarrier: '無刺激性乳化劑微結構（Q3）重現、老分子低濃度均勻分散，以及泡沫氣霧罐封裝。',
+        twRegBarrier: '須核查外用組合物台灣專利；自費皮膚科接受度極高，若進健保則需舉證 2A 非類固醇安全性優勢。'
+      },
+      {
+        id: '3-3', catId: 'cat3', secondary: '', tier: 'Tier 2', legacy: false,
+        name: 'Naltrexone / Bupropion ER', brand: 'Contrave 康纖芙 / Mysimba', kegg: 'D10751',
+        indication: '成人肥胖或過重合併共病症之長期體重控制輔助治療',
+        dosage: '8 mg / 90 mg 雙層持續性釋放複方膜衣錠',
+        globalSales: '2024–25 連兩年營收 +50%（年銷逾 220 萬盒／50+ 國）', a10Status: '美/歐/加/澳（A10 ≥5 國）；全球至今 0 家 AB-rated 學名藥',
+        twStatus: '2022 台灣已領證但全自費高價，無學名藥',
+        analog: 'Orlistat (Xenical) / Liraglutide / Semaglutide',
+        whyPick: '兩主成分皆為老學名藥但全球竟仍無學名藥！面對 GLP-1 瘦瘦針高昂自費與打針恐懼，口服減重複方在台灣龐大自費減重市場具極強性價比切入空間。',
+        fdaPsg: '須執行 2 項 8/90 mg 體內 PK BE（空腹＋餐後），並監測多種活性代謝物（90% CI 以兩母藥判定）。',
+        cmcBarrier: '雙層／三層緩釋錠之雙成分各自獨立溶離曲線精準匹配，以及抗溶劑吸濕防降解。',
+        twRegBarrier: '全自費市場不受健保砍價拘束（反成優點）；重點在於精查台灣組合物與緩釋溶離專利迴避。'
+      },
+      {
+        id: '3-4', catId: 'cat3', secondary: '兼類別 6（鼻噴裝置）', tier: 'Tier 2', legacy: false,
+        name: 'Epinephrine Nasal Spray', brand: 'neffy / EURneffy', kegg: 'D00095',
+        indication: '成人與兒童第一型嚴重過敏反應（含過敏性休克 Anaphylaxis）無針緊急治療',
+        dosage: '1 mg（兒童）／2 mg（成人）單劑量鼻噴劑（取代 EpiPen 肌肉注射筆）',
+        globalSales: '$84.3M（2025 首完整年快速放量）', a10Status: '美（2024）＋歐（2024，德國已鋪貨）；學名藥 0%',
+        twStatus: '台灣完全未領證、未上市（現僅傳統 EpiPen 針劑）',
+        analog: 'EpiPen 自動注射筆',
+        whyPick: '徹底解決過敏患者不敢隨身帶針、不敢自打針的臨床痛點，且直接對接本機 `C:\\1st Gen_Computer\\文件\\新製品\\鼻腔給藥\\` 既有研究基礎！',
+        fdaPsg: 'FDA 已發布 PSG：提供 Option 1（5 項體外 BE，需 Q1/Q2）或 Option 2（1 項體內 PK BE）兩條清晰路徑！',
+        cmcBarrier: '腎上腺素水溶液極易氧化變色（須充氮／抗氧化安定性），加上單劑精密鼻噴霧化裝置（如 Aptar）與吸收促進劑。',
+        twRegBarrier: '原廠具 Intravail (DDM) 滲透促進劑專利，須評估「自有促進劑 505(b)(2)」或「區域授權引進」，並爭取 2A 方便性＋兒科最高 +15% 健保加算。'
+      },
+      {
+        id: '3-5', catId: 'cat3', secondary: '', tier: 'Tier 2', legacy: false,
+        name: 'Bempedoic acid / Ezetimibe', brand: 'Nexlizet / Nustendi', kegg: 'D10691',
+        indication: '原發性高膽固醇血症、混合型血脂異常、降心血管事件（尤適 Statin 不耐受者）',
+        dosage: '180 mg / 10 mg 口服固定複方膜衣錠',
+        globalSales: '$332M+（含歐日授權合作）', a10Status: '美（2020）、歐（2020）、英、日（2025 核准進展）；學名藥 0%',
+        twStatus: '台灣目前僅單方 Nilemdo 自費，缺複方健保；2026/9 健保剛放寬 Statin+Ezetimibe',
+        analog: 'Ezetimibe / PCSK9i (Repatha, Praluent)',
+        whyPick: '非 Statin 雙效口服降脂複方（一次降 LDL-C ~38% 且不引發骨骼肌痠痛），FDA BE 門檻極低，高度契合台灣高血脂強化治療趨勢。',
+        fdaPsg: '僅 1 項 180/10 mg 空腹 PK BE（測定 Bempedoic acid、ESP15228 及游離／總 Ezetimibe），BE 難度極低！',
+        cmcBarrier: '雙層或多顆粒壓錠確保兩成分溶離互不干擾，技術成熟。',
+        twRegBarrier: '美國專利訴訟和解延至 2040，須核對台灣專利期；進健保須舉證 CLEAR Outcomes 降心血管事件證據爭取 2A，避免被單方折算壓價。'
+      },
+      {
+        id: '3-6', catId: 'cat3', secondary: '兼類別 4 & 6（鼻噴）', tier: 'Tier 2', legacy: false,
+        name: 'Diazepam Nasal Spray', brand: 'Valtoco 維圖可', kegg: 'D00293',
+        indication: '2 歲以上（台仿單 6 歲以上）癲癇患者之急性間歇性叢集／反覆發作急救',
+        dosage: '5、7.5、10 mg 單劑量鼻噴劑（取代傳統直腸凝膠）',
+        globalSales: '$295M–$300M（2025 淨銷售翻倍 +100%）', a10Status: '美國主力（專利至 2032）、歐盟對應路徑；學名藥 0%',
+        twStatus: '已取得 TFDA 藥證（029015–029017），但健保未收載（全自費）',
+        analog: 'Diazepam 直腸凝膠 / Midazolam 口腔液',
+        whyPick: '2025 年銷售翻倍至 $300M，兒科與家長急救需求強烈，直接呼應本機鼻腔給藥平台研究，且台灣雖領證但未納保、有成本替代空間。',
+        fdaPsg: 'FDA PSG 提供 Option 1（5 項體外 BE，Q1/Q2）或 Option 2（1 項 10 mg 空腹 PK BE）。',
+        cmcBarrier: '難溶性 Diazepam 之非水性維生素 E / DDM 增溶配方與單劑鼻噴器精度控制。',
+        twRegBarrier: '屬第四級管制藥品（須申請管制藥品製造／輸入配額），並須評估 DDM 滲透促進劑專利迴避與健保 2A 方便／兒科加算。'
+      },
+      {
+        id: '3-7', catId: 'cat3', secondary: '', tier: 'Tier 2', legacy: false,
+        name: 'Colchicine 0.5 mg', brand: 'Lodoco', kegg: 'D00570',
+        indication: '動脈粥狀硬化心血管疾病（ASCVD）次級預防，降低心梗／中風／心血管死亡',
+        dosage: '0.5 mg 口服錠（老痛風藥以新劑量＋新心血管適應症走 505(b)(2)）',
+        globalSales: '美（2023）＋歐商業放量中，獲 ESC/ACC 指引納入', a10Status: '痛風學名藥普遍，但心血管 0.5 mg 專屬品牌尚無學名藥',
+        twStatus: '台灣無 0.5 mg 心血管專屬適應症藥證與健保代碼',
+        analog: '傳統痛風 0.5mg 秋水仙鹼 / 抗血小板藥物',
+        whyPick: 'R&D 投資額全名單最低之一！老藥 API 與製程完全成熟，搭配 LoDoCo2 / COLCOT 大型文獻橋接即可切入龐大冠心病市場。',
+        fdaPsg: '僅需 1 項簡單空腹 PK BE ＋ 505(b)(2) 公開文獻橋接。',
+        cmcBarrier: '極低劑量 0.5 mg 含量均一性控制（風險低）。',
+        twRegBarrier: '【最大門檻在商業核價】台灣健保極易拿每顆 <$2 的傳統痛風秋水仙鹼作核價參考品，且醫師恐以老痛風藥 Off-label 替代，商業區隔難度高。'
+      },
+      {
+        id: '3-8', catId: 'cat3', secondary: '兼類別 6（外用擦拭布）', tier: 'Tier 2', legacy: false,
+        name: 'Glycopyrronium Cloth', brand: 'Qbrexza / Axhidrox / 日 Rapifort', kegg: 'D00540',
+        indication: '9 歲以上原發性腋下多汗症（Primary Axillary Hyperhidrosis）',
+        dosage: '單次包裝含藥外用擦拭布（EQ 2.4% / 2.5%）或外用乳膏',
+        globalSales: '美／歐／日三大 A10 區全數驗證之高毛利皮膚科利基品', a10Status: 'A10 三大區上市（含日本 Maruho）；學名藥 0%',
+        twStatus: '台灣未領證、未上市（現多採止汗劑、肉毒注射或代償風險手術）',
+        analog: '肉毒桿菌注射（自費） / 氯化鋁外用止汗液',
+        whyPick: '台灣氣候濕熱、腋下多汗症自費接受度極高，且 FDA 明確給予免體內 BE 優惠，是極少見「低臨床成本 × 高自費毛利 × 台灣空白」的黃金利基品！',
+        fdaPsg: 'FDA PSG 明確允許依 21 CFR 320.22(b)(3) 申請免體內 BE（In Vivo Biowaiver，條件 Q1/Q2 與劑型一致）→ 臨床成本極低！',
+        cmcBarrier: '無紡布吸附釋出均一性、含醇溶液揮發密封鋁箔袋包材安定性。',
+        twRegBarrier: '走皮膚科自費醫美通路可避開健保低價框架；具日本 Maruho 東亞數據有助台灣 TFDA 審查，須確認擦拭布配方專利。'
+      },
+      {
+        id: '3-9', catId: 'cat3', secondary: '', tier: 'Tier 3', legacy: true,
+        name: 'Donepezil + Memantine ER', brand: 'Namzaric', kegg: 'D00670+D08174',
+        indication: '中重度阿茲海默症（雙重機轉併用維持治療）',
+        dosage: '10/7、10/14、10/21、10/28 mg 緩釋複方膠囊（可打開撒在食物上）',
+        globalSales: '美國成熟失智症複方市場', a10Status: '美國核准（2014），已有專利挑戰動態',
+        twStatus: '台灣目前皆分開吃兩顆學名藥；健保剛於 2025/8 放寬失智症併用 Memantine 給付',
+        analog: 'Donepezil 單方 + Memantine 單方學名藥',
+        whyPick: '【舊案復活】2018 優先序清單即標註台灣無專利；配合 2025/8 健保放寬併用條件與台灣超高齡化失智照護減顆數痛點，可重新評估。',
+        fdaPsg: '空腹／餐後口服緩釋膠囊 PK BE（測 Donepezil 與 Memantine）。',
+        cmcBarrier: 'Memantine 緩釋微粒＋Donepezil 速釋微粒裝填同一膠囊，且須驗證撒在蘋果泥之溶離安定性。',
+        twRegBarrier: '兩單方在台灣均為低價學名藥，進健保面臨「複方＝單方加總×70%」嚴重壓價風險，需先試算 2A 方便性加算或轉攻自費／長照通路。'
+      },
+
+      // Cat 4
+      {
+        id: '4-1', catId: 'cat4', secondary: '兼類別 3（日有 ODT）', tier: 'Tier 1', legacy: false,
+        name: 'Vonoprazan', brand: 'Takecab / 台 Vocinti 福星定 / Voquezna', kegg: 'D10466',
+        indication: '糜爛性食道炎（EE）、胃食道逆流（GERD）、消化性潰瘍、輔助根除幽門桿菌',
+        dosage: '10、20 mg 膜衣錠；日本已有 ODT 口溶錠、美國有 Dual/Triple Pak 組合包',
+        globalSales: '~$1.2B（日本與亞太佔 >80%，美國 Voquezna 暴衝）', a10Status: '日本（2015）、美國（2022–23）上市；A10 學名藥 ~0%',
+        twStatus: '台灣已領證（Vocinti），但健保多數不給付（臨床以自費為主）',
+        analog: 'Esomeprazole (Nexium) / Dexlansoprazole (Dexilant)',
+        whyPick: '快贏首選！抑酸速度與持久度顯著優於傳統 PPI（且不受餐前限制），台灣胃藥與幽門桿菌市場龐大，且開發門檻為全清單最低之一！',
+        fdaPsg: '僅需 1 項 20 mg 空腹 PK BE（10 mg 可依體外溶離申請 Biowaiver）→ 開發速度最快、風險最低！',
+        cmcBarrier: '標準口服膜衣錠（或同步開發日本已驗證之 ODT 口溶錠增加差異化），製程成熟。',
+        twRegBarrier: '須核查台灣化合物／晶型專利屆期；因健保 PPI 參考價極低，建議採「高性價比自費市場＋幽門桿菌專案／二線健保」雙軌策略。'
+      },
+      {
+        id: '4-2', catId: 'cat4', secondary: '', tier: 'Tier 2', legacy: false,
+        name: 'Vibegron', brand: 'Gemtesa / Beova / 台 健泰適', kegg: 'D10433',
+        indication: '膀胱過動症（OAB：急尿、頻尿、急迫性尿失禁）及合併 BPH 之 OAB',
+        dosage: '單一規格 75 mg 膜衣錠（無複雜新劑型分流，可壓碎混蘋果泥）',
+        globalSales: '~$950M（美 $637M + 日 ¥250 億 + 歐盟 Obgemsa 啟動）', a10Status: '日（2018）、美（2020）、歐（2024）A10 三大區；學名藥 0%',
+        twStatus: '台灣已領證（健泰適）但健保未給付（自費）；同類 Mirabegron 剛於 2026/6 出現台首仿',
+        analog: 'Mirabegron (Betmiga 貝坦利)',
+        whyPick: '全球逼近十億美元高速擴張，且不抑制 CYP2D6（藥物交互作用與血壓風險優於 Mirabegron）；隨著 Mirabegron 2026 年在台灣進入學名藥時代，OAB 市場正迎升級換代。',
+        fdaPsg: '僅 1 項 75 mg 空腹 PK BE（因半衰期較長，建議採平行設計或充分洗脫期）。',
+        cmcBarrier: '單一 75 mg 標準膜衣錠，製程與品管最單純。',
+        twRegBarrier: '需確認台灣專利到期年（或提前佈局首仿／授權）；Mirabegron 健保價可作為 OAB β3 促效劑之定價基準。'
+      },
+
+      // Cat 6 & 7 & 8
+      {
+        id: '6-1', catId: 'cat6', secondary: '兼類別 8（CCSB 國產 API）', tier: 'Tier 1', legacy: false,
+        name: 'Lanreotide Acetate Autogel', brand: 'Somatuline 舒得寧', kegg: 'D04666',
+        indication: '肢端肥大症、胃腸胰神經內分泌腫瘤（GEP-NET）',
+        dosage: '60、90、120 mg 預充填長效注射凝膠劑（PFS，每月皮下注射一次）',
+        globalSales: '全球逾 $1.3B 級高單價體抑素長效針市場', a10Status: '歐美核心專利陸續屆期，全球僅極少數複雜學名藥廠切入',
+        twStatus: '台灣高單價健保給付品項，本土量產學名藥稀缺；CCSB 已投入胜肽 API 開發',
+        analog: 'Octreotide LAR (Sandostatin LAR)',
+        whyPick: '【四重黃金交集王牌】同時具備「高單價健保大餅 ＋ CCSB 本土胜肽 API ＋ 新豐 PFS 產線 ＋ 健保國產 API +10% 加算」，是防紅海最高護城河首選！',
+        fdaPsg: 'PSG_206223 明確提供「體外物化／微結構比對＋體外釋放 Biowaiver」或單劑平行 PK BE 選項，大幅降低臨床試驗不確定性！',
+        cmcBarrier: '無賦形劑高濃度胜肽自組裝水凝膠之無菌充填、極高黏度推注力控制，以及 Autogel 預充填針筒裝置專利迴避。',
+        twRegBarrier: '可充分運用國產原料藥 +10% 與國內製造 +10% 政策紅利，須嚴格把關無菌 PFS 確效與冷鏈安定性。'
+      },
+      {
+        id: '6-2', catId: 'cat6', secondary: '', tier: 'Tier 1', legacy: true,
+        name: 'Paliperidone Palmitate LAI', brand: 'Invega Sustenna 善思達 / Trinza', kegg: 'D05340',
+        indication: '思覺失調症、情感性思覺失調症（1 / 3 / 6 個月長效注射劑）',
+        dosage: '100 mg/mL 預充填長效肌肉注射懸浮液（0.25–1.5 mL 安全針筒）',
+        globalSales: '全球逾 $4B 精神科長效針霸主系列', a10Status: '歐美進入複雜學名藥挑戰期，技術壁壘使競爭者極少',
+        twStatus: '2018 本機提案 P0 已通過 OK！台僅零星國外輸入引進，本土量產缺口仍大',
+        analog: 'Aripiprazole LAI (Abilify Maintena / Asimtufii)',
+        whyPick: '【舊案復活】曾在本機 2018 提案表拿 P0 OK 並入列 PFS 專頁！台灣精神科長效針健保專款鼓勵使用，且本土至今缺乏具規模之量產學名藥。',
+        fdaPsg: 'PSG_207946 依劑型提供體外特性比對或思覺失調症病患穩態 PK BE 選項。',
+        cmcBarrier: '奈米微晶懸浮液粒徑分布（PSD）精準控制、無菌濕法研磨、防沉降再分散性與預充填安全針筒包材。',
+        twRegBarrier: '需對照台灣已核准之 1 個月／3 個月／6 個月晶型與給藥間隔專利，優先從 1 個月 Sustenna 切入。'
+      },
+      {
+        id: '6-3', catId: 'cat6', secondary: '', tier: 'Tier 2', legacy: true,
+        name: 'Rotigotine Transdermal Patch', brand: 'Neupro 紐普洛穿皮貼片', kegg: 'D05766',
+        indication: '原發性巴金森氏症（單一或併用 Levodopa）、不寧腿症候群',
+        dosage: '24 小時矩陣型經皮穿皮貼片（2、4、6、8 mg/24h）',
+        globalSales: '美／歐／日穩健高毛利神經科貼片', a10Status: '多國核心專利屆期，因結晶難題學名藥競爭者稀少',
+        twStatus: '台灣專利 2024 已到期！反觀 Rivastigmine 貼片已有 2 家台廠納保，本品仍幾乎原廠獨佔',
+        analog: 'Pramipexole ER / Ropinirole ER',
+        whyPick: '【舊案黃金復活】2018 優先序表因台灣專利至 2024 而未啟動；2026 健檢確認專利已過且本土仍幾乎 0 學名藥，完美避開已紅海化的 Rivastigmine 貼片！',
+        fdaPsg: '穿皮貼片 PK BE ＋ 皮膚黏著力（Adhesion）與皮膚刺激性／致敏性評估試驗。',
+        cmcBarrier: '極高技術壁壘：矽膠基質中 Rotigotine 極易析出 Polymorph II 結晶（原廠曾因此召回），必須攻克無結晶安定性配方與塗佈技術。',
+        twRegBarrier: '本機 `ref` 資料夾已存有《經皮吸收貼片的品質指引》，建議評估與專業貼片 CDMO 合作加速取證。'
+      },
+      {
+        id: '6-4', catId: 'cat6', secondary: '兼類別 1（P4 首仿窗）', tier: 'Tier 2', legacy: false,
+        name: 'Cabozantinib', brand: 'Cabometyx 康彼が得', kegg: 'D10095',
+        indication: '晚期腎細胞癌（RCC）、肝細胞癌（HCC）、分化型甲狀腺癌',
+        dosage: '20、40、60 mg 高活性口服多靶點 TKI 膜衣錠',
+        globalSales: '~$2.4B+（美 Exelixis + 歐日 Ipsen/Takeda）', a10Status: '進入全球專利倒數與多起 P4 挑戰攻防期；A10 學名藥 0%',
+        twStatus: '台灣健保多癌種高單價給付，尚無學名藥上市',
+        analog: 'Lenvatinib (Lenvima) / Axitinib (Inlyta)',
+        whyPick: '直接活化本機檔案中的「新豐二 HPC 高活性產線」！台灣肝癌與腎癌發生率高、健保藥費龐大，小分子口服化藥適合結合 P4 搶首仿。',
+        fdaPsg: '口服膜衣錠單劑 PK BE（需留意食物效應與健康受試者給藥劑量／安全性監控設計）。',
+        cmcBarrier: '高活性抗癌藥（OEB 4/5）密閉隔離生產環境需求、S-malate 鹽類與多晶型專利迴避。',
+        twRegBarrier: '須緊盯台灣專利連結之鹽類／晶型次級專利有效期限與 P4 首仿挑戰時點。'
+      },
+      {
+        id: '6-5', catId: 'cat6', secondary: '', tier: 'Tier 2', legacy: true,
+        name: 'Tiotropium / Olodaterol', brand: 'Spiolto Respimat 適倍樂舒沛噴', kegg: 'D03793',
+        indication: '慢性阻塞性肺病（COPD）長期維持治療（LAMA + LABA）',
+        dosage: '2.5 / 2.5 mcg 軟霧吸入劑（Soft Mist Inhaler, SMI，無推進劑）',
+        globalSales: '全球數億美元級高壁壘 COPD 複方', a10Status: 'A10 全面上市；因裝置專利雙重鎖定，學名藥幾近 0%',
+        twStatus: '2018 本機提案表即標記專利 2026！台灣目前仍 0 學名藥',
+        analog: 'Umeclidinium / Vilanterol (Anoro Ellipta)',
+        whyPick: '【舊案復活】2018 年提案表標註專利到期年正好是 2026！且本機已累積 `SMI/` 研究與 `吸入器裝置公司.xlsx` 供應商名單，台灣至今 0 學名藥。',
+        fdaPsg: '極嚴格之體外空氣動力學粒徑分布（APSD）、噴霧模式、劑量均一性、體內 PK 及必要之肺部藥效／臨床終點 BE。',
+        cmcBarrier: '無推進劑純機械彈簧微噴嘴（Respimat 級微米氣霧）裝置專利迴避與精密射出成型。',
+        twRegBarrier: '單廠自研裝置投資過大，建議直接對接 `吸入器裝置公司.xlsx` 之海外無專利衝突軟霧載具廠共同開發（Co-development）。'
+      },
+      {
+        id: '6-6', catId: 'cat6', secondary: '', tier: 'Tier 3', legacy: false,
+        name: 'Fluticasone / Umeclidinium / Vilanterol', brand: 'Trelegy Ellipta 肺樂喜', kegg: 'D01993',
+        indication: 'COPD 與氣喘三合一維持治療（ICS + LAMA + LABA）',
+        dosage: '三合一乾粉吸入劑（DPI，Ellipta 裝置）',
+        globalSales: '~$3.2B+（全球呼吸系統第一超級重磅）', a10Status: 'A10 全面上市；裝置＋複方雙重專利保護，學名藥 0%',
+        twStatus: '台灣健保呼吸科重磅給付，0 學名藥，GSK 獨家供應',
+        analog: 'Budesonide / Glycopyrrolate / Formoterol (Breztri)',
+        whyPick: '全球逾 $3B 呼吸系統霸主，幾乎無學名藥威脅，屬於可規劃 5 年期國際合作（Co-development）的長線旗艦級壁壘標的。',
+        fdaPsg: 'PSG_209482 規範極複雜之三成分組合體外特性比對、PK 及／或臨床終點研究。',
+        cmcBarrier: '三成分微粉化共混均一性、防潮鋁箔泡殼條（Blister strip）與 Ellipta 替代吸入載具設計。',
+        twRegBarrier: 'GSK 核心裝置與複方專利延伸至 2030 年代，適合作為長線國際授權／聯盟開發專案。'
+      }
+    ];
+
+    // State
+    let decisions = {};
+    try {
+      decisions = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}') || {};
+    } catch (_) { decisions = {}; }
+
+    let currentTab = 'rationale';
+    let selectedCat = 'all';
+    let focusMode = false;
+    let focusIndex = 0;
+
+    const $ = (id) => document.getElementById(id);
+
+    function saveDecisions() {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(decisions)); } catch (_) {}
+      updateStats();
+    }
+
+    let toastTimer = null;
+    function showToast(msg) {
+      const t = $('toast');
+      t.textContent = msg;
+      t.classList.remove('hidden');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => t.classList.add('hidden'), 2800);
+    }
+
+    function getCatById(catId) {
+      return CATEGORIES.find((c) => c.id === catId) || CATEGORIES[0];
+    }
+
+    function buildPharmaHtaUrl(item) {
+      const params = new URLSearchParams({
+        drug: `${item.name} (${item.brand.split('/')[0].trim()})`,
+        indication: item.indication,
+        analog: item.analog || ''
+      });
+      return `${PHARMA_HTA_ONLINE_URL}?${params.toString()}`;
+    }
+
+    function buildSinglePrompt(item) {
+      const cat = getCatById(item.catId);
+      return `請立即套用 PharmaHTA AI（9 頁台灣醫藥市場評估與 .pptx 簡報架構），為「[${item.id}] ${item.name}（${item.brand}）」產出完整台灣開發評估報告與可編輯 .pptx。\n- 分類：${cat.code}（${cat.short}）${item.secondary ? ' / ' + item.secondary : ''}\n- 主要適應症：${item.indication}\n- 參考標竿藥（Analog）：${item.analog}\n- 納入評估重點：台灣健保第 2 類新藥（2A/2B）核價推演、US FDA PSG（${item.fdaPsg}）開發時程與成本、5 年台灣市場規模與 BIA 推估。`;
+    }
+
+    function buildBatchPrompt() {
+      const approved = CANDIDATES.filter((c) => decisions[c.id] === 'approve');
+      if (approved.length === 0) return '';
+      const lines = approved.map((item, idx) => {
+        const cat = getCatById(item.catId);
+        return `${idx + 1}. [${item.id}] ${item.name}（${item.brand}）｜${cat.code}｜適應症：${item.indication}｜參考標竿：${item.analog}`;
+      });
+      return `我已完成互動選品審查，決定以下 ${approved.length} 個項目進入 PharmaHTA AI 評估架構，請依序為我產出台灣 9 頁醫藥市場開發評估報告與可編輯 .pptx 簡報（含台灣二類新藥 2A/2B 核價分析與 US FDA PSG 開發規劃）：\n\n${lines.join('\n')}`;
+    }
+
+    function copyText(text, okMsg) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => showToast(okMsg)).catch(() => fallbackCopy(text, okMsg));
+      } else {
+        fallbackCopy(text, okMsg);
+      }
+    }
+
+    function fallbackCopy(text, okMsg) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); showToast(okMsg); } catch (_) { showToast('請手動複製內容'); }
+      document.body.removeChild(ta);
+    }
+
+    function updateStats() {
+      let approve = 0, hold = 0, skip = 0;
+      CANDIDATES.forEach((c) => {
+        const d = decisions[c.id];
+        if (d === 'approve') approve++;
+        else if (d === 'hold') hold++;
+        else if (d === 'skip') skip++;
+      });
+      const pending = CANDIDATES.length - approve - hold - skip;
+      $('statApprove').textContent = approve;
+      $('statHold').textContent = hold;
+      $('statSkip').textContent = skip;
+      $('statPending').textContent = pending;
+      $('queueCountBadge').textContent = approve;
+    }
+
+    function setDecision(itemId, status) {
+      if (decisions[itemId] === status) {
+        delete decisions[itemId];
+        showToast('已清除該項決策狀態');
+      } else {
+        decisions[itemId] = status;
+        const item = CANDIDATES.find((c) => c.id === itemId);
+        if (status === 'approve') showToast(`🚀 已決定將「${item.name}」送入 PharmaHTA AI 評估！`);
+        else if (status === 'hold') showToast(`⏸️ 已將「${item.name}」標記為保留觀察`);
+        else showToast(`✕ 已將「${item.name}」標記為暫不評估`);
+      }
+      saveDecisions();
+      renderReview();
+      renderMasterTable();
+    }
+
+    // Render Tab 1: Category Rationales
+    function renderCategories() {
+      const grid = $('categoryGrid');
+      grid.innerHTML = CATEGORIES.map((cat) => {
+        const items = CANDIDATES.filter((c) => c.catId === cat.id);
+        const approvedCount = items.filter((c) => decisions[c.id] === 'approve').length;
+        return `
+          <article class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 flex flex-col justify-between gap-3">
+            <div class="space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <span class="inline-flex items-center px-2.5 py-0.5 rounded-md text-xs font-bold bg-[var(--primary)] text-[var(--primary-foreground)]">${cat.code}</span>
+                <span class="text-xs text-[var(--muted-foreground)]">${items.length > 0 ? `收錄 ${items.length} 項（已選 ${approvedCount}）` : '跨類別整合標註'}</span>
+              </div>
+              <h3 class="text-sm font-bold text-[var(--foreground)]">${cat.title}</h3>
+              <p class="text-xs text-[var(--muted-foreground)] leading-relaxed"><strong class="text-[var(--foreground)]">分類理由：</strong>${cat.rationale}</p>
+              <div class="bg-[var(--content)] border border-[var(--card-border)] rounded-lg p-2.5 text-xs text-[var(--muted-foreground)] leading-relaxed">
+                <strong class="text-[var(--foreground)]">🏛️ 法規與健保核價核心：</strong>${cat.regulatory}
+              </div>
+            </div>
+            <div class="pt-2 border-t border-[var(--border)] flex items-center justify-between">
+              <span class="text-xs text-[var(--muted-foreground)]">${items.map((i) => i.name.split('/')[0].trim()).slice(0, 3).join('、') || '含 Lanreotide / Plecanatide / Patiromer 等'}</span>
+              <button type="button" data-jump-cat="${cat.id}"
+                class="jump-cat-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)] cursor-pointer hover:opacity-90 shrink-0">
+                檢視品項與決策 →
+              </button>
+            </div>
+          </article>`;
+      }).join('');
+
+      grid.querySelectorAll('.jump-cat-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const cid = btn.dataset.jumpCat;
+          selectedCat = cid === 'cat78' ? 'all' : cid;
+          switchTab('review');
+          renderCatFilterStrip();
+          renderReview();
+        });
+      });
+    }
+
+    function renderCatFilterStrip() {
+      const strip = $('catFilterStrip');
+      const pills = [{ id: 'all', label: `全部 (${CANDIDATES.length})` }].concat(
+        CATEGORIES.filter((c) => c.id !== 'cat78').map((c) => ({
+          id: c.id,
+          label: `${c.code} ${c.short} (${CANDIDATES.filter((i) => i.catId === c.id).length})`
+        }))
+      );
+      strip.innerHTML = pills.map((p) => `
+        <button type="button" class="pill-btn whitespace-nowrap px-2.5 py-1 rounded-full text-xs font-medium border border-[var(--border)] bg-[var(--content)] text-[var(--foreground)] cursor-pointer transition"
+          data-cat="${p.id}" data-active="${selectedCat === p.id}">
+          ${p.label}
+        </button>`).join('');
+
+      strip.querySelectorAll('.pill-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          selectedCat = btn.dataset.cat;
+          focusIndex = 0;
+          renderCatFilterStrip();
+          renderReview();
+        });
+      });
+    }
+
+    function getFilteredCandidates() {
+      const q = ($('searchInput').value || '').trim().toLowerCase();
+      const tier = $('tierFilter').value;
+      const dec = $('decisionFilter').value;
+      return CANDIDATES.filter((item) => {
+        if (selectedCat !== 'all' && item.catId !== selectedCat) return false;
+        if (tier !== 'all' && item.tier !== tier) return false;
+        const d = decisions[item.id] || 'pending';
+        if (dec !== 'all' && d !== dec) return false;
+        if (q) {
+          const blob = `${item.id} ${item.name} ${item.brand} ${item.kegg} ${item.indication} ${item.dosage} ${item.whyPick} ${item.fdaPsg} ${item.cmcBarrier} ${item.twRegBarrier}`.toLowerCase();
+          if (!blob.includes(q)) return false;
+        }
+        return true;
+      });
+    }
+
+    function renderCardHtml(item) {
+      const cat = getCatById(item.catId);
+      const dec = decisions[item.id] || '';
+      const tierStyle = item.tier === 'Tier 1'
+        ? 'bg-[var(--success)] text-white'
+        : item.tier === 'Tier 2'
+          ? 'bg-[var(--primary)] text-[var(--primary-foreground)]'
+          : 'bg-[var(--secondary)] text-[var(--secondary-foreground)]';
+
+      const statusBanner = dec === 'approve'
+        ? `<div class="mt-3 p-3 rounded-lg bg-[var(--content)] border border-[var(--success)] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+             <div class="text-xs font-semibold text-[var(--success)]">✅ 已決定進入 PharmaHTA AI 評估架構！可立即啟動評估或複製指令：</div>
+             <div class="flex flex-wrap items-center gap-2 shrink-0">
+               <a href="${buildPharmaHtaUrl(item)}" target="_blank" rel="noopener"
+                  class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--primary)] text-[var(--primary-foreground)] no-underline hover:opacity-90">
+                  🚀 立即開啟 PharmaHTA AI（自動帶入）
+               </a>
+               <button type="button" data-copy-single="${item.id}"
+                  class="copy-single-btn px-3 py-1.5 rounded-lg text-xs font-semibold border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] cursor-pointer hover:opacity-80">
+                  📋 複製指令貼給 Antigravity
+               </button>
+             </div>
+           </div>`
+        : '';
+
+      return `
+        <article id="card-${item.id}" class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 space-y-3">
+          <!-- Card Header -->
+          <div class="flex flex-wrap items-start justify-between gap-2 pb-2.5 border-b border-[var(--border)]">
+            <div class="space-y-1 min-w-0">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="px-2 py-0.5 rounded text-xs font-mono font-bold bg-[var(--content)] border border-[var(--border)]">${item.id}</span>
+                <span class="px-2 py-0.5 rounded text-xs font-semibold ${tierStyle}">${item.tier}</span>
+                <span class="px-2 py-0.5 rounded text-xs font-semibold border border-[var(--border)] bg-[var(--content)]">${cat.code}・${cat.short}</span>
+                ${item.secondary ? `<span class="px-2 py-0.5 rounded text-xs border border-[var(--border)] text-[var(--muted-foreground)]">${item.secondary}</span>` : ''}
+                ${item.legacy ? `<span class="px-2 py-0.5 rounded text-xs font-semibold bg-[var(--warning)] text-gray-900">♻️ 2018–22 舊案復活</span>` : ''}
+              </div>
+              <h3 class="text-base sm:text-lg font-bold text-[var(--foreground)]">
+                ${item.name} <span class="text-xs sm:text-sm font-normal text-[var(--muted-foreground)]">（${item.brand}｜KEGG: <code class="font-mono">${item.kegg}</code>）</span>
+              </h3>
+              <p class="text-xs sm:text-sm text-[var(--foreground)]"><strong>主要適應症：</strong>${item.indication}</p>
+            </div>
+          </div>
+
+          <!-- Key Fact Grid -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
+            <div class="bg-[var(--content)] border border-[var(--card-border)] rounded-lg p-2.5">
+              <div class="text-[var(--muted-foreground)] mb-0.5">🌍 全球市場規模</div>
+              <div class="font-semibold text-[var(--foreground)]">${item.globalSales}</div>
+            </div>
+            <div class="bg-[var(--content)] border border-[var(--card-border)] rounded-lg p-2.5">
+              <div class="text-[var(--muted-foreground)] mb-0.5">💊 劑型與新劑型動態</div>
+              <div class="font-medium text-[var(--foreground)]">${item.dosage}</div>
+            </div>
+            <div class="bg-[var(--content)] border border-[var(--card-border)] rounded-lg p-2.5">
+              <div class="text-[var(--muted-foreground)] mb-0.5">🌐 A10 學名藥現況</div>
+              <div class="font-medium text-[var(--foreground)]">${item.a10Status}</div>
+            </div>
+            <div class="bg-[var(--content)] border border-[var(--card-border)] rounded-lg p-2.5">
+              <div class="text-[var(--muted-foreground)] mb-0.5">🇹🇼 台灣藥證與健保現況</div>
+              <div class="font-medium text-[var(--foreground)]">${item.twStatus}</div>
+            </div>
+          </div>
+
+          <!-- Why Pick + Development Hurdles -->
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-3 text-xs sm:text-sm">
+            <div class="bg-[var(--content)] border border-[var(--card-border)] rounded-lg p-3 space-y-1.5">
+              <div class="font-bold text-[var(--foreground)]">📌 挑選原因（市場潛力 × 搶優先理由）</div>
+              <p class="text-xs text-[var(--muted-foreground)] leading-relaxed">${item.whyPick}</p>
+              <div class="pt-1 text-xs text-[var(--muted-foreground)]">
+                <strong class="text-[var(--foreground)]">PharmaHTA AI 預設標竿藥：</strong>${item.analog}
+              </div>
+            </div>
+
+            <div class="bg-[var(--content)] border border-[var(--card-border)] rounded-lg p-3 space-y-1.5">
+              <div class="font-bold text-[var(--foreground)]">🧱 開發門檻三層拆解</div>
+              <ul class="text-xs text-[var(--muted-foreground)] space-y-1 leading-relaxed list-disc pl-4">
+                <li><strong class="text-[var(--foreground)]">US FDA PSG / BE：</strong>${item.fdaPsg}</li>
+                <li><strong class="text-[var(--foreground)]">CMC / 裝置技術：</strong>${item.cmcBarrier}</li>
+                <li><strong class="text-[var(--foreground)]">台灣專利 / 二類核價：</strong>${item.twRegBarrier}</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Bottom Decision Bar (User Decision at End of Each Item) -->
+          <div class="pt-3 border-t border-[var(--border)]">
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <span class="text-xs font-semibold text-[var(--muted-foreground)]">👇 審閱完畢，請決定本項是否進入 PharmaHTA AI 評估架構：</span>
+              <div class="flex flex-wrap items-center gap-2">
+                <button type="button" data-dec-id="${item.id}" data-dec-val="approve" data-selected="${dec === 'approve'}"
+                  class="dec-btn decision-approve px-3.5 py-2 rounded-lg text-xs font-bold border border-[var(--border)] bg-[var(--content)] text-[var(--foreground)] cursor-pointer transition hover:opacity-90">
+                  🚀 ${dec === 'approve' ? '已決定進入 PharmaHTA AI ✓' : '進入 PharmaHTA AI 評估'}
+                </button>
+                <button type="button" data-dec-id="${item.id}" data-dec-val="hold" data-selected="${dec === 'hold'}"
+                  class="dec-btn decision-hold px-3 py-2 rounded-lg text-xs font-semibold border border-[var(--border)] bg-[var(--content)] text-[var(--foreground)] cursor-pointer transition hover:opacity-90">
+                  ⏸️ 保留觀察
+                </button>
+                <button type="button" data-dec-id="${item.id}" data-dec-val="skip" data-selected="${dec === 'skip'}"
+                  class="dec-btn decision-skip px-3 py-2 rounded-lg text-xs font-semibold border border-[var(--border)] bg-[var(--content)] text-[var(--foreground)] cursor-pointer transition hover:opacity-90">
+                  ✕ 暫不評估
+                </button>
+              </div>
+            </div>
+            ${statusBanner}
+          </div>
+        </article>`;
+    }
+
+    function renderReview() {
+      const list = getFilteredCandidates();
+      $('reviewCountLabel').textContent = `符合條件共 ${list.length} / ${CANDIDATES.length} 項`;
+
+      const stepper = $('focusStepper');
+      if (focusMode && list.length > 0) {
+        stepper.classList.remove('hidden');
+        stepper.classList.add('flex');
+        if (focusIndex >= list.length) focusIndex = list.length - 1;
+        if (focusIndex < 0) focusIndex = 0;
+        $('focusCounter').textContent = `${focusIndex + 1} / ${list.length}`;
+      } else {
+        stepper.classList.add('hidden');
+        stepper.classList.remove('flex');
+      }
+
+      const container = $('cardsContainer');
+      if (list.length === 0) {
+        container.innerHTML = `<div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-8 text-center text-sm text-[var(--muted-foreground)]">查無符合目前篩選條件的候選品，請放寬篩選條件。</div>`;
+        return;
+      }
+
+      const itemsToRender = focusMode ? [list[focusIndex]] : list;
+      container.innerHTML = itemsToRender.map(renderCardHtml).join('');
+
+      container.querySelectorAll('.dec-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          setDecision(btn.dataset.decId, btn.dataset.decVal);
+        });
+      });
+
+      container.querySelectorAll('.copy-single-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const item = CANDIDATES.find((c) => c.id === btn.dataset.copySingle);
+          if (item) copyText(buildSinglePrompt(item), `📋 已複製「${item.name}」的 PharmaHTA AI 評估指令，可直接貼回對話框！`);
+        });
+      });
+    }
+
+    function renderMasterTable() {
+      const tbody = $('masterTableBody');
+      tbody.innerHTML = CANDIDATES.map((item) => {
+        const cat = getCatById(item.catId);
+        const dec = decisions[item.id];
+        const decBadge = dec === 'approve'
+          ? '<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-[var(--success)] text-white">🚀 進入評估</span>'
+          : dec === 'hold'
+            ? '<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-[var(--warning)] text-gray-900">⏸️ 保留觀察</span>'
+            : dec === 'skip'
+              ? '<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-[var(--error)] text-white">✕ 暫不評估</span>'
+              : '<span class="text-[var(--muted-foreground)]">⏳ 待審</span>';
+
+        return `
+          <tr data-row-id="${item.id}" class="table-row-click hover:bg-[var(--content)] cursor-pointer transition">
+            <td class="py-2.5 px-3 font-mono font-semibold whitespace-nowrap">${item.id}</td>
+            <td class="py-2.5 px-3 whitespace-nowrap">${cat.code}</td>
+            <td class="py-2.5 px-3 font-semibold whitespace-nowrap">${item.name} <span class="font-normal text-[var(--muted-foreground)]">(${item.brand.split('/')[0].trim()})</span></td>
+            <td class="py-2.5 px-3 font-mono text-[var(--muted-foreground)] whitespace-nowrap">${item.kegg}</td>
+            <td class="py-2.5 px-3 text-[var(--muted-foreground)]">${item.indication}</td>
+            <td class="py-2.5 px-3 whitespace-nowrap">${item.globalSales}</td>
+            <td class="py-2.5 px-3 whitespace-nowrap font-semibold">${item.tier}</td>
+            <td class="py-2.5 px-3 whitespace-nowrap">${decBadge}</td>
+          </tr>`;
+      }).join('');
+
+      tbody.querySelectorAll('.table-row-click').forEach((tr) => {
+        tr.addEventListener('click', () => {
+          const targetId = tr.dataset.rowId;
+          selectedCat = 'all';
+          $('searchInput').value = '';
+          $('tierFilter').value = 'all';
+          $('decisionFilter').value = 'all';
+          focusMode = true;
+          $('btnToggleFocusMode').textContent = '📚 切換為全部列表模式';
+          const idx = CANDIDATES.findIndex((c) => c.id === targetId);
+          focusIndex = idx >= 0 ? idx : 0;
+          switchTab('review');
+          renderCatFilterStrip();
+          renderReview();
+        });
+      });
+    }
+
+    function renderQueueModal() {
+      const approved = CANDIDATES.filter((c) => decisions[c.id] === 'approve');
+      const listEl = $('queueList');
+      if (approved.length === 0) {
+        listEl.innerHTML = `<div class="p-6 text-center text-xs sm:text-sm text-[var(--muted-foreground)]">尚未選定任何項目。請先至「逐項說明與決策」頁籤，於各項目底部點擊 <strong>🚀 進入 PharmaHTA AI 評估</strong>。</div>`;
+        return;
+      }
+      listEl.innerHTML = approved.map((item) => {
+        const cat = getCatById(item.catId);
+        return `
+          <div class="bg-[var(--content)] border border-[var(--card-border)] rounded-lg p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div class="min-w-0">
+              <div class="text-xs font-bold text-[var(--foreground)]">[${item.id}] ${item.name}（${item.brand}）</div>
+              <div class="text-xs text-[var(--muted-foreground)]">${cat.code}｜${item.indication}</div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <a href="${buildPharmaHtaUrl(item)}" target="_blank" rel="noopener"
+                 class="px-2.5 py-1.5 rounded-md text-xs font-semibold bg-[var(--primary)] text-[var(--primary-foreground)] no-underline hover:opacity-90">
+                 🚀 開啟 PharmaHTA AI
+              </a>
+              <button type="button" data-remove-id="${item.id}" class="queue-remove-btn px-2 py-1.5 rounded-md text-xs border border-[var(--border)] text-[var(--error)] cursor-pointer">
+                移除
+              </button>
+            </div>
+          </div>`;
+      }).join('');
+
+      listEl.querySelectorAll('.queue-remove-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          delete decisions[btn.dataset.removeId];
+          saveDecisions();
+          renderQueueModal();
+          renderReview();
+          renderMasterTable();
+        });
+      });
+    }
+
+    function switchTab(tabName) {
+      currentTab = tabName;
+      document.querySelectorAll('.tab-btn').forEach((btn) => {
+        btn.dataset.active = String(btn.dataset.tab === tabName);
+      });
+      $('view-rationale').classList.toggle('hidden', tabName !== 'rationale');
+      $('view-review').classList.toggle('hidden', tabName !== 'review');
+      $('view-table').classList.toggle('hidden', tabName !== 'table');
+      if (tabName === 'rationale') renderCategories();
+    }
+
+    // Bindings
+    document.querySelectorAll('.tab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+    });
+    $('searchInput').addEventListener('input', () => { focusIndex = 0; renderReview(); });
+    $('tierFilter').addEventListener('change', () => { focusIndex = 0; renderReview(); });
+    $('decisionFilter').addEventListener('change', () => { focusIndex = 0; renderReview(); });
+
+    $('btnToggleFocusMode').addEventListener('click', () => {
+      focusMode = !focusMode;
+      focusIndex = 0;
+      $('btnToggleFocusMode').textContent = focusMode ? '📚 切換為全部列表模式' : '📖 切換為逐頁精審模式';
+      renderReview();
+    });
+    $('btnPrevItem').addEventListener('click', () => { focusIndex--; renderReview(); window.scrollTo({ top: 0, behavior: 'smooth' }); });
+    $('btnNextItem').addEventListener('click', () => { focusIndex++; renderReview(); window.scrollTo({ top: 0, behavior: 'smooth' }); });
+
+    $('btnOpenQueue').addEventListener('click', () => {
+      renderQueueModal();
+      $('queueModal').classList.remove('hidden');
+    });
+    $('btnCloseQueue').addEventListener('click', () => $('queueModal').classList.add('hidden'));
+    $('queueModal').addEventListener('click', (e) => {
+      if (e.target === $('queueModal')) $('queueModal').classList.add('hidden');
+    });
+
+    $('btnCopyBatchPrompt').addEventListener('click', () => {
+      const prompt = buildBatchPrompt();
+      if (!prompt) { showToast('請先至少選定 1 個進入 PharmaHTA AI 的項目'); return; }
+      copyText(prompt, '📋 已複製批次評估指令！請貼回 Antigravity 對話框立即產出報告');
+    });
+
+    $('btnExportDecisions').addEventListener('click', () => {
+      const payload = {
+        exportedAt: new Date().toISOString(),
+        approvedForPharmaHTA: CANDIDATES.filter((c) => decisions[c.id] === 'approve'),
+        hold: CANDIDATES.filter((c) => decisions[c.id] === 'hold').map((c) => c.id),
+        skip: CANDIDATES.filter((c) => decisions[c.id] === 'skip').map((c) => c.id)
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'pharma_hta_selected_candidates.json';
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('⬇ 已匯出決策紀錄 JSON');
+    });
+
+    $('btnClearDecisions').addEventListener('click', () => {
+      decisions = {};
+      saveDecisions();
+      renderQueueModal();
+      renderCategories();
+      renderReview();
+      renderMasterTable();
+      showToast('已重設全部決策狀態');
+    });
+
+    // Init
+    updateStats();
+    renderCategories();
+    renderCatFilterStrip();
+    renderReview();
+    renderMasterTable();
+  </script>
+</body>
+</html>

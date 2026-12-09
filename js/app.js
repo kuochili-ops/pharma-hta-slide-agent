@@ -790,10 +790,38 @@
     showToast('已匯出結構化 JSON 資料');
   }
 
+  // ---------- Candidate Prefill from URL Query / Hash ----------
+  function importCandidateFromUrl() {
+    try {
+      const searchParams = new URLSearchParams(window.location.search || '');
+      let drug = searchParams.get('drug') || '';
+      let indication = searchParams.get('indication') || '';
+      let analog = searchParams.get('analog') || '';
+
+      if (!drug && window.location.hash && window.location.hash.length > 1) {
+        const hashParams = new URLSearchParams(window.location.hash.slice(1));
+        drug = hashParams.get('drug') || '';
+        indication = hashParams.get('indication') || '';
+        analog = hashParams.get('analog') || '';
+      }
+
+      if (drug) {
+        els.drugInput.value = drug.trim();
+        if (indication) els.indicationInput.value = indication.trim();
+        if (analog) els.analogInput.value = analog.trim();
+        els.sidebar.classList.remove('mobile-collapsed');
+        showToast(`✅ 已從選品導覽帶入「${drug.trim()}」，可直接啟動 PharmaHTA AI 評估！`);
+      }
+    } catch (_) {
+      // Ignore malformed URL parameters
+    }
+  }
+
   // ---------- Init ----------
   function init() {
     initSettings();
     initChips();
+    importCandidateFromUrl();
     initDropZone();
     initCsvDropZone();
     initSlideScalingAndSwipe();

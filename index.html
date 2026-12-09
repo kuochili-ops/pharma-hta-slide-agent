@@ -7,20 +7,20 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+TC:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css?v=10" />
+  <link rel="stylesheet" href="css/styles.css?v=11" />
   <!-- PptxGenJS for native client-side .pptx generation -->
   <script defer src="https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js"></script>
   <!-- PDF.js for client-side HTA PDF text extraction (enables free text LLMs like Groq/OpenRouter to read HTA PDFs) -->
   <script defer src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
   <!-- Application modules (classic script order works on both file:// and http://) -->
-  <script defer src="js/demo-data.js?v=10"></script>
-  <script defer src="js/nhi-data-analyzer.js?v=10"></script>
-  <script defer src="js/tw-gov-data-analyzer.js?v=10"></script>
-  <script defer src="js/research-tools.js?v=10"></script>
-  <script defer src="js/agent-engine.js?v=10"></script>
-  <script defer src="js/slide-renderer.js?v=10"></script>
-  <script defer src="js/pptx-exporter.js?v=10"></script>
-  <script defer src="js/app.js?v=10"></script>
+  <script defer src="js/demo-data.js?v=11"></script>
+  <script defer src="js/nhi-data-analyzer.js?v=11"></script>
+  <script defer src="js/tw-gov-data-analyzer.js?v=11"></script>
+  <script defer src="js/research-tools.js?v=11"></script>
+  <script defer src="js/agent-engine.js?v=11"></script>
+  <script defer src="js/slide-renderer.js?v=11"></script>
+  <script defer src="js/pptx-exporter.js?v=11"></script>
+  <script defer src="js/app.js?v=11"></script>
 </head>
 <body>
   <div class="app-shell">
@@ -46,6 +46,9 @@
       </div>
 
       <div class="topbar-actions">
+        <a href="screening.html" class="btn btn-ghost" title="開啟 8 大分類選品篩選與決策導覽" style="text-decoration:none;">
+          <span class="icon">🧭</span> <span class="btn-label">選品導覽</span>
+        </a>
         <button id="btnToggleSidebar" class="btn btn-ghost mobile-only" title="顯示/隱藏設定側邊欄">
           ⚙️ 設定
         </button>
