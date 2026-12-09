@@ -67,6 +67,7 @@
     form: $('agentForm'),
     drugInput: $('drugInput'),
     indicationInput: $('indicationInput'),
+    analogInput: $('analogInput'),
     dropZone: $('dropZone'),
     pdfInput: $('pdfInput'),
     fileList: $('fileList'),
@@ -699,6 +700,7 @@
 
     const drugName = els.drugInput.value.trim();
     const indication = els.indicationInput.value.trim();
+    const analogDrug = els.analogInput.value.trim();
     const provider = els.providerSelect.value;
     const localBaseUrl = els.localUrlInput.value.trim();
     const apiKey = els.apiKeyInput.value.trim();
@@ -731,6 +733,7 @@
       const deckData = await window.AgentEngine.run({
         drugName,
         indication,
+        analogDrug,
         pdfFiles: state.pdfFiles,
         nhiCsvFiles: state.nhiCsvFiles,
         sourcesConfig: {

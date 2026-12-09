@@ -73,10 +73,15 @@ window.PptxExporter = (function () {
       s.background = { color: C.navy };
       s.addShape('rect', { x: 0, y: 0, w: 0.16, h: 7.5, fill: { color: C.teal } });
 
-      s.addText(`TAIWAN MARKET ACCESS & HTA BRIEF  •  ${meta.generatedAt || ''}`, {
-        x: 0.65, y: 0.5, w: 11.5, h: 0.3,
-        fontFace: FONT, fontSize: 10, bold: true, color: '5EEAD4'
-      });
+      const ab = deck.analogBenchmark;
+      const isAnalog = Boolean(ab?.isUnlaunchedInTaiwan && ab?.analogDrug);
+      s.addText(
+        `TAIWAN MARKET ACCESS & HTA BRIEF  •  ${meta.generatedAt || ''}${isAnalog ? `  •  台灣未上市（標竿類似品：${ab.analogDrug}）` : ''}`,
+        {
+          x: 0.65, y: 0.5, w: 12.0, h: 0.3,
+          fontFace: FONT, fontSize: 10, bold: true, color: isAnalog ? 'FDE68A' : '5EEAD4'
+        }
+      );
       s.addText(meta.drugName || '目標藥品市場評估', {
         x: 0.65, y: 0.88, w: 12.0, h: 0.72,
         fontFace: FONT, fontSize: 30, bold: true, color: C.white
@@ -131,23 +136,46 @@ window.PptxExporter = (function () {
     // ==================== SLIDE 2: MARKET & HTA OVERVIEW ====================
     {
       const s = pptx.addSlide();
-      addChrome(s, '01 / MARKET & HTA OVERVIEW', '台灣市場概況與健保署／CDE HTA 評估重點', meta, 2);
+      const ab = deck.analogBenchmark;
+      const isAnalog = Boolean(ab?.isUnlaunchedInTaiwan && ab?.analogDrug);
+      addChrome(
+        s,
+        '01 / MARKET & HTA OVERVIEW',
+        isAnalog ? '台灣市場概況與標竿類似品 (Analog) HTA 推論依據' : '台灣市場概況與健保署／CDE HTA 評估重點',
+        meta,
+        2
+      );
       const m = deck.marketAndHta || {};
 
+      let topY = 1.15;
+      let cardH = 3.15;
+      if (isAnalog) {
+        s.addShape('roundRect', { x: 0.45, y: 1.1, w: 12.43, h: 0.86, fill: { color: 'FFFBEB' }, line: { color: 'FDE68A', pt: 1 } });
+        s.addText(
+          [
+            { text: `台灣未上市成分 — 標竿類似品推論（Analog：${ab.analogDrug}｜${ab.analogTaiwanStatus || '台灣已上市'}）：`, options: { bold: true, color: 'B45309' } },
+            { text: ab.selectionRationale || '', options: { color: '92400E' } }
+          ],
+          { x: 0.62, y: 1.15, w: 12.1, h: 0.76, fontFace: FONT, fontSize: 8.6, valign: 'middle' }
+        );
+        topY = 2.06;
+        cardH = 2.35;
+      }
+
       // Left Card: Disease Burden
-      s.addShape('roundRect', { x: 0.45, y: 1.18, w: 6.05, h: 3.15, fill: { color: C.bgCard }, line: { color: C.border, pt: 0.75 } });
-      s.addText('台灣疾病負擔與未滿足需求', { x: 0.65, y: 1.3, w: 5.65, h: 0.32, fontFace: FONT, fontSize: 12, bold: true, color: C.navy });
+      s.addShape('roundRect', { x: 0.45, y: topY, w: 6.05, h: cardH, fill: { color: C.bgCard }, line: { color: C.border, pt: 0.75 } });
+      s.addText('台灣疾病負擔與未滿足需求', { x: 0.65, y: topY + 0.1, w: 5.65, h: 0.3, fontFace: FONT, fontSize: 11.5, bold: true, color: C.navy });
       s.addText(
-        (m.diseaseBurden || []).map((b) => ({ text: b, options: { bullet: true, fontSize: 10, color: C.slate, breakLine: true, paraSpaceAfter: 5 } })),
-        { x: 0.65, y: 1.68, w: 5.65, h: 2.55, fontFace: FONT, valign: 'top' }
+        (m.diseaseBurden || []).map((b) => ({ text: b, options: { bullet: true, fontSize: isAnalog ? 9.0 : 10, color: C.slate, breakLine: true, paraSpaceAfter: 4 } })),
+        { x: 0.65, y: topY + 0.44, w: 5.65, h: cardH - 0.52, fontFace: FONT, valign: 'top' }
       );
 
       // Right Card: CDE/NHIA HTA Findings
-      s.addShape('roundRect', { x: 6.8, y: 1.18, w: 6.08, h: 3.15, fill: { color: C.tealSoft }, line: { color: C.tealBorder, pt: 0.75 } });
-      s.addText('健保署 / CDE 醫療科技評估 (HTA) 關鍵發現', { x: 7.0, y: 1.3, w: 5.68, h: 0.32, fontFace: FONT, fontSize: 12, bold: true, color: C.tealDark });
+      s.addShape('roundRect', { x: 6.8, y: topY, w: 6.08, h: cardH, fill: { color: C.tealSoft }, line: { color: C.tealBorder, pt: 0.75 } });
+      s.addText(isAnalog ? `標竿類似品 (${ab.analogDrug}) HTA 關鍵參考` : '健保署 / CDE 醫療科技評估 (HTA) 關鍵發現', { x: 7.0, y: topY + 0.1, w: 5.68, h: 0.3, fontFace: FONT, fontSize: 11.5, bold: true, color: C.tealDark });
       s.addText(
-        (m.htaFindings || []).map((h) => ({ text: h, options: { bullet: true, fontSize: 10, color: C.slate, breakLine: true, paraSpaceAfter: 5 } })),
-        { x: 7.0, y: 1.68, w: 5.68, h: 2.55, fontFace: FONT, valign: 'top' }
+        (m.htaFindings || []).map((h) => ({ text: h, options: { bullet: true, fontSize: isAnalog ? 9.0 : 10, color: C.slate, breakLine: true, paraSpaceAfter: 4 } })),
+        { x: 7.0, y: topY + 0.44, w: 5.68, h: cardH - 0.52, fontFace: FONT, valign: 'top' }
       );
 
       // Bottom Table: International HTA Comparison

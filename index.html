@@ -7,20 +7,20 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+TC:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css?v=9" />
+  <link rel="stylesheet" href="css/styles.css?v=10" />
   <!-- PptxGenJS for native client-side .pptx generation -->
   <script defer src="https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js"></script>
   <!-- PDF.js for client-side HTA PDF text extraction (enables free text LLMs like Groq/OpenRouter to read HTA PDFs) -->
   <script defer src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
   <!-- Application modules (classic script order works on both file:// and http://) -->
-  <script defer src="js/demo-data.js?v=9"></script>
-  <script defer src="js/nhi-data-analyzer.js?v=9"></script>
-  <script defer src="js/tw-gov-data-analyzer.js?v=9"></script>
-  <script defer src="js/research-tools.js?v=9"></script>
-  <script defer src="js/agent-engine.js?v=9"></script>
-  <script defer src="js/slide-renderer.js?v=9"></script>
-  <script defer src="js/pptx-exporter.js?v=9"></script>
-  <script defer src="js/app.js?v=9"></script>
+  <script defer src="js/demo-data.js?v=10"></script>
+  <script defer src="js/nhi-data-analyzer.js?v=10"></script>
+  <script defer src="js/tw-gov-data-analyzer.js?v=10"></script>
+  <script defer src="js/research-tools.js?v=10"></script>
+  <script defer src="js/agent-engine.js?v=10"></script>
+  <script defer src="js/slide-renderer.js?v=10"></script>
+  <script defer src="js/pptx-exporter.js?v=10"></script>
+  <script defer src="js/app.js?v=10"></script>
 </head>
 <body>
   <div class="app-shell">
@@ -83,6 +83,14 @@
                 type="text"
                 id="indicationInput"
                 placeholder="例如：EGFR 突變非小細胞肺癌 (NSCLC)"
+              />
+            </div>
+            <div class="form-group">
+              <label for="analogInput">台灣已上市類似品 / 標竿藥（選填，未上市新藥可留空由 AI 自動選定）</label>
+              <input
+                type="text"
+                id="analogInput"
+                placeholder="例如：評估 Retatrutide 可參考 Tirzepatide / Semaglutide"
               />
             </div>
             <div class="quick-chips">

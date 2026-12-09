@@ -256,6 +256,7 @@ window.AgentEngine = (function () {
   async function run({
     drugName,
     indication,
+    analogDrug = '',
     pdfFiles = [],
     nhiCsvFiles = [],
     sourcesConfig = { hta: true, guidelines: true, trials: true, pubmed: true },
@@ -272,9 +273,9 @@ window.AgentEngine = (function () {
 
     // ---------- STAGE 1: ClinicalTrials + PubMed + PDF + NHIA CSV Parsing ----------
     onStep('apis', 'active');
-    onLog(`開始分析目標藥品：${drugName}${indication ? `（適應症：${indication}）` : ''}`);
+    onLog(`開始分析目標藥品：${drugName}${indication ? `（適應症：${indication}）` : ''}${analogDrug ? `（指定類似品：${analogDrug}）` : ''}`);
 
-    const [trials, publications, processedPdfs, nhiBenchmark, twGovData] = await Promise.all([
+    const [trials, publications, processedPdfs, rawNhiBenchmark, twGovData] = await Promise.all([
       sourcesConfig.trials
         ? window.ResearchTools.fetchClinicalTrials(drugName, indication, onLog)
         : Promise.resolve([]),
@@ -297,6 +298,16 @@ window.AgentEngine = (function () {
         ? window.TwGovDataAnalyzer.analyzeFiles(nhiCsvFiles, drugName, indication, onLog)
         : Promise.resolve(null)
     ]);
+
+    let nhiBenchmark = rawNhiBenchmark;
+    if (!nhiBenchmark && analogDrug && nhiCsvFiles.length > 0 && window.NhiDataAnalyzer) {
+      onLog(`目標藥品於健保 CSV 無紀錄（可能尚未在台上市），改以標竿類似品「${analogDrug}」擷取健保實測基準...`, 'warn');
+      nhiBenchmark = await window.NhiDataAnalyzer.analyzeFiles(nhiCsvFiles, analogDrug, onLog);
+      if (nhiBenchmark) {
+        nhiBenchmark.dataSource = `台灣已上市類似品（${analogDrug}）健保 CSV 實測基準`;
+        nhiBenchmark.triangulationNote = `【以類似品 ${analogDrug} 推論】${nhiBenchmark.triangulationNote}`;
+      }
+    }
 
     if (processedPdfs.length > 0) {
       onLog(`已完成 ${processedPdfs.length} 份 HTA PDF 解析`, 'ok');
@@ -328,6 +339,9 @@ window.AgentEngine = (function () {
 3. 國際 HTA 機構（英國 NICE、加拿大 CDA-AMC、澳洲 PBAC）的給付決策摘要。
 4. 台灣流行病學數據（國健署癌症登記、NHIRD 盛行率／發生率、生物標記陽性率）以建構嚴謹的 Patient Funnel。
 5. NCCN 與台灣臨床醫學會治療指引（1L / 2L / 3L+ 治療路徑）以及主要競品比較（療效數據、安全性、健保狀態）。
+6. 【台灣未上市成分 — 類似品（Analog）推論原則】：請先明確判斷目標成分在台灣是否已取得 TFDA 藥證並上市。若該成分在台灣**尚未上市**（研發中、或僅國外上市台灣尚未引進）：
+   - 請務必挑選在台灣**已上市、治療領域相同且作用機轉（MOA）最接近**的標竿類似品（若使用者有指定類似品，優先採用之）；
+   - 清楚論述選擇該類似品推論台灣市場價值的理由：① 適應症與病患族群重疊度、② 作用機轉與臨床定位相似性、③ 該類似品在台灣健保 HTA 核價／給付條件與市場規模基準、④ 目標新藥相對類似品的差異化調整邏輯（例如療效／安全性／給藥便利性帶來的價格溢價或市佔滲透差異）。
 若有附上 PDF 文件，請以 PDF 內的實際數字（特別是 BIA 與目標族群推估）為最高優先依據。`;
 
     const extractedPdfBlock =
@@ -340,6 +354,7 @@ window.AgentEngine = (function () {
     const researchPromptText = `請針對以下藥品進行完整台灣市場與 HTA 調研：
 - 目標藥品／成分：${drugName}
 - 指定適應症：${indication || '（未指定，請自動識別其台灣最核心或最新申請健保之主要適應症）'}
+- 使用者指定之台灣已上市類似品 / 標竿藥（Analog）：${analogDrug || '（未指定；若目標成分台灣未上市，請自動選定最合適之台灣已上市類似品並詳述推論理由）'}
 - 上傳的 HTA PDF 份數：${processedPdfs.length} 份 ${processedPdfs.length > 0 ? `(${processedPdfs.map((p) => p.name).join(', ')})` : ''}
 
 請提供詳盡的繁體中文研究彙整報告（包含所有具體數字、年份、臨床試驗名稱如 PFS/OS/ORR/HR、健保藥價或年藥費推估、BIA 5 年數據、病患漏斗各層轉換率、治療路徑、競品清單與優劣勢）。${extractedPdfBlock}`;
@@ -406,8 +421,15 @@ window.AgentEngine = (function () {
     "company": "string (原廠藥商)",
     "indication": "string (主要評估適應症，繁體中文)",
     "moa": "string (作用機轉)",
+    "taiwanLaunchStatus": "string ('台灣已上市' 或 '台灣未上市（採類似品推論）')",
     "generatedAt": "${new Date().toISOString().slice(0, 10)}",
     "isDemo": false
+  },
+  "analogBenchmark": {
+    "isUnlaunchedInTaiwan": false, // 若該成分台灣尚未上市（或使用者指定了標竿類似品），設為 true
+    "analogDrug": "string (若 isUnlaunchedInTaiwan 為 true，填台灣已上市標竿類似品中英文名；否則填 '')",
+    "analogTaiwanStatus": "string (該類似品在台灣的 TFDA 核准與健保 HTA 給付／藥價概況)",
+    "selectionRationale": "string (若 isUnlaunchedInTaiwan 為 true，必填 2-3 句清楚說明選擇此類似品推論台灣市場價值的理由：涵蓋治療領域重疊、MOA 相似性、健保 HTA 核價基準，以及目標新藥相對類似品的差異化調整係數)"
   },
   "executiveSummary": {
     "kpis": [
@@ -608,9 +630,15 @@ ${schemaPartA}`;
       ? `\n=== TFDA 西藥專利連結實測 ===\n${twGovData.patentLinkage.summary}\n`
       : '';
 
+    const analogHintB =
+      partA?.analogBenchmark?.isUnlaunchedInTaiwan && partA?.analogBenchmark?.analogDrug
+        ? `【台灣未上市新藥 — Analog 市場推論基準】標竿類似品：${partA.analogBenchmark.analogDrug}（${partA.analogBenchmark.analogTaiwanStatus || ''}）。選定與調整理由：${partA.analogBenchmark.selectionRationale || ''}。請以該類似品的台灣健保藥價／滲透率為錨點，結合目標新藥差異化係數推估 5 年台灣市場規模，並在 biaComparison 與 assumptions 中明確說明！`
+        : '';
+
     const promptB = `請為藥品「${partA?.meta?.drugName || drugName}」（適應症：${partA?.meta?.indication || indication || '主要適應症'}）嚴格輸出「第 6–9 頁」之完整合法 JSON。
 務必確認數學單位正確：1 新台幣億元 = 100,000,000 元 = 10,000 萬元（例：1,000 人 × 年藥費 35 萬元 = 3.5 億元）。
 ${targetPatientsHint}
+${analogHintB}
 ${nhiCsvBlock}${patentBlockB}
 === 調研摘要 ===
 ${compactResearch.slice(0, 1600)}
@@ -877,7 +905,7 @@ ${transcript}
 
     const parsed = safeParseJson(res.text);
     const patch = parsed.patch && typeof parsed.patch === 'object' ? parsed.patch : {};
-    const allowedKeys = new Set(['meta', ...SLIDE_SECTION_KEYS]);
+    const allowedKeys = new Set(['meta', 'analogBenchmark', ...SLIDE_SECTION_KEYS]);
 
     const revisedDeck = JSON.parse(JSON.stringify(deck));
     const appliedKeys = [];

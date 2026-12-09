@@ -117,10 +117,19 @@ window.SlideRenderer = (function () {
         render: () => {
           const kpis = (deck.executiveSummary?.kpis || []).slice(0, 4);
           const takeaways = (deck.executiveSummary?.takeaways || []).slice(0, 4);
+          const ab = deck.analogBenchmark;
+          const isAnalog = Boolean(ab?.isUnlaunchedInTaiwan && ab?.analogDrug);
           return `
             <div class="sl-cover">
               <div>
-                <div class="sl-cover-tag">TAIWAN MARKET ACCESS &amp; HTA BRIEF • ${esc(meta.generatedAt || '')}</div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px;">
+                  <div class="sl-cover-tag" style="margin-bottom:0;">TAIWAN MARKET ACCESS &amp; HTA BRIEF • ${esc(meta.generatedAt || '')}</div>
+                  ${
+                    isAnalog
+                      ? `<div class="sl-cover-tag" style="margin-bottom:0;background:rgba(251,191,36,0.2);color:#fde68a;border-color:rgba(251,191,36,0.45);">PRE-LAUNCH 台灣未上市 • 標竿類似品：${esc(ab.analogDrug)}</div>`
+                      : ''
+                  }
+                </div>
                 <h1>${esc(meta.drugName || '目標藥品市場評估')}</h1>
                 <p class="sl-cover-sub">
                   <strong>適應症：</strong>${esc(meta.indication || '')}<br/>
@@ -158,9 +167,21 @@ window.SlideRenderer = (function () {
         notes: deck.marketAndHta?.notes || '',
         render: () => {
           const m = deck.marketAndHta || {};
+          const ab = deck.analogBenchmark;
+          const isAnalog = Boolean(ab?.isUnlaunchedInTaiwan && ab?.analogDrug);
           return `
-            ${buildHeader('01 / MARKET & HTA OVERVIEW', '台灣市場概況與健保署／CDE HTA 評估重點', meta.drugName)}
-            <div class="sl-body">
+            ${buildHeader('01 / MARKET & HTA OVERVIEW', isAnalog ? '台灣市場概況與標竿類似品 (Analog) HTA 推論依據' : '台灣市場概況與健保署／CDE HTA 評估重點', meta.drugName)}
+            <div class="sl-body" style="${isAnalog ? 'gap:8px;' : ''}">
+              ${
+                isAnalog
+                  ? `<div class="sl-card" style="background:#fffbeb;border-color:#fde68a;padding:8px 12px;">
+                      <div style="font-size:10.5px;color:#92400e;line-height:1.45;">
+                        <strong style="color:#b45309;">🔬 台灣未上市成分 — 類似品市場價值推論（Analog：${esc(ab.analogDrug)}｜${esc(ab.analogTaiwanStatus || '台灣已上市')}）：</strong>
+                        ${esc(ab.selectionRationale || '')}
+                      </div>
+                    </div>`
+                  : ''
+              }
               <div class="sl-grid-2">
                 <div class="sl-card">
                   <h3><span class="sl-pill blue">流行病學</span> 台灣疾病負擔與未滿足需求</h3>
@@ -425,6 +446,8 @@ window.SlideRenderer = (function () {
         notes: deck.marketSizing?.notes || '',
         render: () => {
           const ms = deck.marketSizing || {};
+          const ab = deck.analogBenchmark;
+          const isAnalog = Boolean(ab?.isUnlaunchedInTaiwan && ab?.analogDrug);
           const bench = ms.nhiClaimsBenchmark || null;
           const claims = bench?.yearlyClaims || [];
           const prices = bench?.priceHistory || [];
@@ -445,7 +468,7 @@ window.SlideRenderer = (function () {
                     ${buildMarketChartSvg(ms.forecast)}
                   </div>
                   <div style="font-size:10px;color:#0f766e;background:#f0fdfa;padding:6px 9px;border-radius:6px;border:1px solid #99f6e4;line-height:1.4;">
-                    <strong>三方驗證 (Top-Down 申報 / Bottom-Up / HTA BIA)：</strong>${esc(bench?.triangulationNote || ms.biaComparison || '')}
+                    <strong>${isAnalog ? `類似品 (${esc(ab.analogDrug)}) 推論驗證：` : '三方驗證 (Top-Down 申報 / Bottom-Up / HTA BIA)：'}</strong>${esc(bench?.triangulationNote || ms.biaComparison || '')}
                   </div>
                 </div>
                 <div class="sl-card" style="gap:7px;">
