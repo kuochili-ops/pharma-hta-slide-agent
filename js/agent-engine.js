@@ -13,10 +13,11 @@ window.AgentEngine = (function () {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
-  async function callOpenAICompatible({ endpoint, apiKey, model, systemInstruction, userPrompt, jsonMode = false, extraHeaders = {}, onLog = () => {} }) {
+  async function callOpenAICompatible({ endpoint, apiKey, model, systemInstruction, userPrompt, jsonMode = false, maxTokens = 4096, extraHeaders = {}, onLog = () => {} }) {
     const body = {
       model,
       temperature: jsonMode ? 0.2 : 0.35,
+      max_tokens: maxTokens,
       messages: [
         ...(systemInstruction ? [{ role: 'system', content: systemInstruction }] : []),
         { role: 'user', content: userPrompt }
@@ -161,20 +162,213 @@ window.AgentEngine = (function () {
 
   function safeParseJson(rawText) {
     let cleaned = (rawText || '').trim();
+    // Strip <think>...</think> blocks emitted by reasoning models (e.g. Qwen3 / DeepSeek)
+    cleaned = cleaned.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
     if (cleaned.startsWith('```')) {
       cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
     }
     try {
       return JSON.parse(cleaned);
     } catch (e) {
-      // Fallback: extract outermost JSON object
+      // Fallback: extract outermost JSON object and strip trailing commas if present
       const first = cleaned.indexOf('{');
       const last = cleaned.lastIndexOf('}');
       if (first >= 0 && last > first) {
-        return JSON.parse(cleaned.slice(first, last + 1));
+        const slice = cleaned.slice(first, last + 1).replace(/,\s*([}\]])/g, '$1');
+        return JSON.parse(slice);
       }
       throw new Error(`無法解析模型輸出之 JSON：${e.message}`);
     }
+  }
+
+  function toStringArray(val) {
+    if (!val) return [];
+    if (typeof val === 'string') {
+      return val
+        .split(/\r?\n+/)
+        .map((s) => s.replace(/^[\s•\-*\d.、]+/, '').trim())
+        .filter(Boolean);
+    }
+    if (!Array.isArray(val)) return [];
+    return val
+      .map((item) => {
+        if (typeof item === 'string') return item.trim();
+        if (item && typeof item === 'object') {
+          const title = item.title || item.heading || item.label || item.pillar || '';
+          const body = item.detail || item.text || item.content || item.description || item.action || item.summary || '';
+          if (title && body) return `${title}：${body}`;
+          return String(title || body || Object.values(item).filter((x) => typeof x === 'string').join(' — ')).trim();
+        }
+        return '';
+      })
+      .filter(Boolean);
+  }
+
+  function normalizeDeckData(raw) {
+    const d = raw && typeof raw === 'object' ? { ...raw } : {};
+
+    // Map common alias / snake_case keys emitted by diverse LLMs
+    const pick = (keys) => {
+      for (const k of keys) {
+        if (d[k] !== undefined && d[k] !== null) return d[k];
+      }
+      return undefined;
+    };
+
+    d.meta = pick(['meta', 'metadata', 'drugMeta']) || {};
+    d.analogBenchmark = pick(['analogBenchmark', 'analog_benchmark', 'analog']) || d.analogBenchmark || {};
+
+    const es = pick(['executiveSummary', 'executive_summary', 'slide1']) || {};
+    d.executiveSummary = {
+      kpis: Array.isArray(es.kpis) ? es.kpis : (Array.isArray(es.kpiCards) ? es.kpiCards : []),
+      takeaways: toStringArray(es.takeaways || es.executiveTakeaways || es.keyTakeaways || es.insights || es.summary),
+      notes: es.notes || ''
+    };
+
+    const mh = pick(['marketAndHta', 'market_and_hta', 'marketOverview', 'htaOverview', 'slide2']) || {};
+    d.marketAndHta = {
+      diseaseBurden: toStringArray(mh.diseaseBurden || mh.disease_burden || mh.unmetNeed || mh.epidemiology),
+      htaFindings: toStringArray(mh.htaFindings || mh.hta_findings || mh.cdeHta || mh.nhiaFindings),
+      intlHta: Array.isArray(mh.intlHta) ? mh.intlHta : (Array.isArray(mh.intl_hta) ? mh.intl_hta : (Array.isArray(mh.internationalHta) ? mh.internationalHta : [])),
+      notes: mh.notes || ''
+    };
+
+    const pf = pick(['patientFunnel', 'patient_funnel', 'funnel', 'slide3']) || {};
+    const rawStages = Array.isArray(pf.stages) ? pf.stages : (Array.isArray(pf.steps) ? pf.steps : (Array.isArray(pf.layers) ? pf.layers : []));
+    const topCount = Number(rawStages[0]?.count) || 1;
+    d.patientFunnel = {
+      unit: pf.unit || '人 / 年',
+      stages: rawStages.map((st, idx) => {
+        const cnt = Number(String(st.count ?? st.patients ?? st.value ?? 0).replace(/[^\d.]/g, '')) || 0;
+        const pctTop = typeof st.pctOfTop === 'number' ? st.pctOfTop : Math.round((cnt / topCount) * 100);
+        return {
+          stage: st.stage || st.name || st.label || `層級 ${idx + 1}`,
+          count: Math.round(cnt),
+          pctOfPrev: st.pctOfPrev || st.conversion || (idx === 0 ? '100%' : `${Math.max(1, Math.round((cnt / (Number(rawStages[idx - 1]?.count) || cnt || 1)) * 100))}%`),
+          pctOfTop: Math.max(0, Math.min(100, pctTop)),
+          assumption: st.assumption || st.note || st.rationale || ''
+        };
+      }),
+      keyAssumptions: toStringArray(pf.keyAssumptions || pf.key_assumptions || pf.assumptions),
+      govEpiAnchor: pf.govEpiAnchor || pf.gov_epi_anchor || '',
+      notes: pf.notes || ''
+    };
+
+    const ta = pick(['treatmentAlgorithm', 'treatment_algorithm', 'treatmentPathway', 'slide4']) || {};
+    const rawCols = Array.isArray(ta.columns) ? ta.columns : (Array.isArray(ta.lines) ? ta.lines : (Array.isArray(ta.steps) ? ta.steps : []));
+    d.treatmentAlgorithm = {
+      guidelineRef: ta.guidelineRef || ta.guideline_ref || ta.guidelines || '',
+      columns: rawCols.map((col, idx) => ({
+        line: col.line || col.step || col.stage || `Line ${idx + 1}`,
+        title: col.title || col.name || '',
+        highlight: Boolean(col.highlight),
+        regimens: (Array.isArray(col.regimens) ? col.regimens : (Array.isArray(col.options) ? col.options : [])).map((reg) =>
+          typeof reg === 'string'
+            ? { name: reg, detail: '', isTarget: false }
+            : { name: reg.name || reg.drug || '', detail: reg.detail || reg.description || '', isTarget: Boolean(reg.isTarget) }
+        ),
+        note: col.note || ''
+      })),
+      notes: ta.notes || ''
+    };
+
+    const cl = pick(['competitorLandscape', 'competitor_landscape', 'competitorsMatrix', 'slide5']) || {};
+    const rawComps = Array.isArray(cl.competitors) ? cl.competitors : (Array.isArray(cl.items) ? cl.items : (Array.isArray(d.competitors) ? d.competitors : []));
+    d.competitorLandscape = {
+      competitors: rawComps.map((c) => ({
+        drug: c.drug || c.name || '',
+        company: c.company || c.manufacturer || '',
+        moa: c.moa || c.mechanism || '',
+        efficacy: c.efficacy || '',
+        safety: c.safety || '',
+        nhiStatus: c.nhiStatus || c.nhi_status || c.reimbursement || '',
+        differentiation: c.differentiation || c.positioning || '',
+        isTarget: Boolean(c.isTarget)
+      })),
+      strategicInsight: cl.strategicInsight || cl.strategic_insight || cl.insight || cl.summary || '',
+      tfdaLicenseSummary: cl.tfdaLicenseSummary || cl.tfda_license_summary || '',
+      notes: cl.notes || ''
+    };
+
+    const cp = pick(['clinicalPipeline', 'clinical_pipeline', 'slide6']) || {};
+    d.clinicalPipeline = {
+      trials: Array.isArray(cp.trials) ? cp.trials : [],
+      publications: Array.isArray(cp.publications) ? cp.publications : [],
+      lcmSummary: cp.lcmSummary || cp.lcm_summary || cp.summary || '',
+      notes: cp.notes || ''
+    };
+
+    const ms = pick(['marketSizing', 'market_sizing', 'slide7']) || {};
+    d.marketSizing = {
+      currency: ms.currency || 'NT$ 億元 (TWD 100M)',
+      formula: ms.formula || '',
+      assumptions: toStringArray(ms.assumptions),
+      forecast: Array.isArray(ms.forecast)
+        ? ms.forecast.map((f) => {
+            const nhi = Number(f.nhiRevenue ?? f.nhi_revenue ?? 0) || 0;
+            const selfPay = Number(f.selfPayRevenue ?? f.self_pay_revenue ?? 0) || 0;
+            const tot = Number(f.totalRevenue ?? f.total_revenue ?? nhi + selfPay) || (nhi + selfPay);
+            return {
+              year: String(f.year || ''),
+              patients: Math.round(Number(f.patients) || 0),
+              nhiRevenue: Number(nhi.toFixed(2)),
+              selfPayRevenue: Number(selfPay.toFixed(2)),
+              totalRevenue: Number(tot.toFixed(2))
+            };
+          })
+        : [],
+      biaComparison: ms.biaComparison || ms.bia_comparison || '',
+      nhiClaimsBenchmark: ms.nhiClaimsBenchmark || ms.nhi_claims_benchmark || null,
+      notes: ms.notes || ''
+    };
+
+    const sr = pick(['strategyAndRisks', 'strategy_and_risks', 'barriersAndStrategy', 'risksAndStrategy', 'slide8']) || {};
+    const normBarrier = (b) =>
+      typeof b === 'string'
+        ? { title: b.split(/[：:]/)[0].slice(0, 24), detail: b }
+        : { title: b.title || b.risk || b.barrier || b.name || '', detail: b.detail || b.description || b.impact || '' };
+    const normRec = (r) =>
+      typeof r === 'string'
+        ? { pillar: r.split(/[：:]/)[0].slice(0, 24), action: r }
+        : { pillar: r.pillar || r.category || r.title || '', action: r.action || r.detail || r.recommendation || r.description || '' };
+    d.strategyAndRisks = {
+      barriers: (Array.isArray(sr.barriers) ? sr.barriers : (Array.isArray(sr.risks) ? sr.risks : [])).map(normBarrier).filter((x) => x.title || x.detail),
+      recommendations: (Array.isArray(sr.recommendations) ? sr.recommendations : (Array.isArray(sr.strategies) ? sr.strategies : (Array.isArray(sr.actions) ? sr.actions : []))).map(normRec).filter((x) => x.pillar || x.action),
+      patentLinkageLoe: sr.patentLinkageLoe || sr.patent_linkage_loe || '',
+      notes: sr.notes || ''
+    };
+
+    d.sources = Array.isArray(d.sources) ? d.sources : [];
+    return d;
+  }
+
+  function findMissingSections(deck) {
+    const missing = [];
+    if (!deck.executiveSummary?.kpis?.length || (deck.executiveSummary?.takeaways?.length || 0) < 2) {
+      missing.push('executiveSummary');
+    }
+    if ((deck.marketAndHta?.diseaseBurden?.length || 0) < 2 || (deck.marketAndHta?.htaFindings?.length || 0) < 2 || (deck.marketAndHta?.intlHta?.length || 0) < 2) {
+      missing.push('marketAndHta');
+    }
+    if ((deck.patientFunnel?.stages?.length || 0) < 3) {
+      missing.push('patientFunnel');
+    }
+    if ((deck.treatmentAlgorithm?.columns?.length || 0) < 3) {
+      missing.push('treatmentAlgorithm');
+    }
+    if ((deck.competitorLandscape?.competitors?.length || 0) < 2 || !deck.competitorLandscape?.strategicInsight) {
+      missing.push('competitorLandscape');
+    }
+    if (!deck.clinicalPipeline?.lcmSummary) {
+      missing.push('clinicalPipeline');
+    }
+    if ((deck.marketSizing?.forecast?.length || 0) < 3) {
+      missing.push('marketSizing');
+    }
+    if ((deck.strategyAndRisks?.barriers?.length || 0) < 2 || (deck.strategyAndRisks?.recommendations?.length || 0) < 2) {
+      missing.push('strategyAndRisks');
+    }
+    return missing;
   }
 
   function dedupeSources(list) {
@@ -409,131 +603,180 @@ window.AgentEngine = (function () {
     );
     onStep('hta', 'done');
 
-    // ---------- STAGE 3: Structured 9-Slide JSON Synthesis (Split 3A + 3B to prevent output truncation) ----------
+    // ---------- STAGE 3: Structured 9-Slide JSON Synthesis (3A + 3B + 3C + Self-Healing Completeness Repair) ----------
     onStep('synthesis', 'active');
-    onLog(`建構第 1–5 頁（核心摘要、HTA 評估、病患漏斗、治療路徑、競品矩陣）...`);
+    onLog(`建構第 1–3 頁（核心摘要、HTA 評估、病患漏斗）...`);
 
-    const schemaPartA = `{
-  "meta": {
-    "drugName": "string (中英文藥名)",
-    "genericName": "string",
-    "brandName": "string",
-    "company": "string (原廠藥商)",
-    "indication": "string (主要評估適應症，繁體中文)",
-    "moa": "string (作用機轉)",
-    "taiwanLaunchStatus": "string ('台灣已上市' 或 '台灣未上市（採類似品推論）')",
-    "generatedAt": "${new Date().toISOString().slice(0, 10)}",
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const SECTION_SCHEMAS = {
+      meta: `"meta": {
+    "drugName": "中英文藥名",
+    "genericName": "學名",
+    "brandName": "原廠品名",
+    "company": "原廠藥商",
+    "indication": "主要評估適應症（繁體中文）",
+    "moa": "作用機轉",
+    "taiwanLaunchStatus": "台灣已上市 或 台灣未上市（採類似品推論）",
+    "generatedAt": "${todayStr}",
     "isDemo": false
-  },
-  "analogBenchmark": {
-    "isUnlaunchedInTaiwan": false, // 若該成分台灣尚未上市（或使用者指定了標竿類似品），設為 true
-    "analogDrug": "string (若 isUnlaunchedInTaiwan 為 true，填台灣已上市標竿類似品中英文名；否則填 '')",
-    "analogTaiwanStatus": "string (該類似品在台灣的 TFDA 核准與健保 HTA 給付／藥價概況)",
-    "selectionRationale": "string (若 isUnlaunchedInTaiwan 為 true，必填 2-3 句清楚說明選擇此類似品推論台灣市場價值的理由：涵蓋治療領域重疊、MOA 相似性、健保 HTA 核價基準，以及目標新藥相對類似品的差異化調整係數)"
-  },
-  "executiveSummary": {
+  }`,
+      analogBenchmark: `"analogBenchmark": {
+    "isUnlaunchedInTaiwan": false,
+    "analogDrug": "若台灣未上市或使用者指定類似品填中英文名，否則填空字串",
+    "analogTaiwanStatus": "該類似品在台 TFDA 核准與健保 HTA 給付概況",
+    "selectionRationale": "若為未上市新藥必填 2-3 句選擇該類似品之理由與差異化調整係數"
+  }`,
+      executiveSummary: `"executiveSummary": {
     "kpis": [
-      { "label": "string (<=12字)", "value": "string (關鍵數字)", "note": "string (簡短說明)" }
-    ], // 必須剛好 4 個 KPI 卡片
-    "takeaways": ["string (3-4 點高階決策洞察，每點 35-65 字)"],
-    "notes": "string (講者備忘稿)"
-  },
-  "marketAndHta": {
-    "diseaseBurden": ["string (3-4 點台灣流行病學與未滿足醫療需求)"],
-    "htaFindings": ["string (4 點 CDE HTA / 健保署評估重點：相對療效、經濟評估、BIA、給付現況)"],
+      { "label": "指標名稱(<=12字)", "value": "關鍵數字", "note": "簡短說明" },
+      { "label": "指標2", "value": "數字2", "note": "說明2" },
+      { "label": "指標3", "value": "數字3", "note": "說明3" },
+      { "label": "指標4", "value": "數字4", "note": "說明4" }
+    ],
+    "takeaways": [
+      "高階決策洞察 1（35-65字，必填）",
+      "高階決策洞察 2（35-65字，必填）",
+      "高階決策洞察 3（35-65字，必填）"
+    ],
+    "notes": "講者備忘稿"
+  }`,
+      marketAndHta: `"marketAndHta": {
+    "diseaseBurden": [
+      "台灣流行病學與疾病負擔要點 1",
+      "台灣臨床未滿足需求要點 2",
+      "台灣治療現況痛點 3"
+    ],
+    "htaFindings": [
+      "CDE HTA 相對療效與比較品重點",
+      "經濟評估 ICER 與財務衝擊 BIA 重點",
+      "健保署共擬會議決議與 MEA 條件",
+      "現行健保給付規定或自費門檻"
+    ],
     "intlHta": [
-      { "agency": "string (英國 NICE / 加拿大 CDA-AMC / 澳洲 PBAC / 台灣 NHIA)", "decision": "string", "scope": "string" }
-    ], // 4 筆
-    "notes": "string"
-  },
-  "patientFunnel": {
+      { "agency": "台灣 NHIA / CDE", "decision": "給付決策", "scope": "給付範圍與 MEA 條件" },
+      { "agency": "英國 NICE", "decision": "決策", "scope": "條件摘要" },
+      { "agency": "加拿大 CDA-AMC", "decision": "決策", "scope": "條件摘要" },
+      { "agency": "澳洲 PBAC", "decision": "決策", "scope": "條件摘要" }
+    ],
+    "notes": "講者備忘稿"
+  }`,
+      patientFunnel: `"patientFunnel": {
     "unit": "人 / 年",
     "stages": [
-      { "stage": "string (如 1. 台灣年度新發/盛行總人數)", "count": 10000, "pctOfPrev": "100%", "pctOfTop": 100, "assumption": "string" }
-    ], // 5 到 6 層，count 為遞減正整數，pctOfTop 為 0-100 數字
-    "keyAssumptions": ["string (3 點漏斗模型核心假設)"],
-    "govEpiAnchor": "string (國健署癌症登記年報 / 衛福部 ICD-10 就醫人數或重大傷病領證統計基準)",
-    "notes": "string"
-  },
-  "treatmentAlgorithm": {
-    "guidelineRef": "string (參考指引與健保給付規定)",
+      { "stage": "1. 台灣年度新發或盛行母數", "count": 15000, "pctOfPrev": "100%", "pctOfTop": 100, "assumption": "依據說明" },
+      { "stage": "2. 特定分期或次族群人數", "count": 6000, "pctOfPrev": "40%", "pctOfTop": 40, "assumption": "依據說明" },
+      { "stage": "3. 生物標記陽性或符合條件人數", "count": 3600, "pctOfPrev": "60%", "pctOfTop": 24, "assumption": "依據說明" },
+      { "stage": "4. 實際接受全身性治療人數", "count": 2520, "pctOfPrev": "70%", "pctOfTop": 17, "assumption": "依據說明" },
+      { "stage": "5. 目標藥品潛在可治療人數", "count": 1000, "pctOfPrev": "40%", "pctOfTop": 7, "assumption": "依據說明" }
+    ],
+    "keyAssumptions": ["漏斗假設 1", "漏斗假設 2", "漏斗假設 3"],
+    "govEpiAnchor": "國健署癌症登記年報或衛福部就醫人數母數依據",
+    "notes": "講者備忘稿"
+  }`,
+      treatmentAlgorithm: `"treatmentAlgorithm": {
+    "guidelineRef": "NCCN 與台灣臨床醫學會治療指引及健保給付規定",
     "columns": [
       {
-        "line": "string (Diagnostic / 1L / 2L / 3L+)",
-        "title": "string",
+        "line": "Diagnostic",
+        "title": "確診與檢測",
+        "highlight": false,
+        "regimens": [{ "name": "檢測項目", "detail": "關鍵生物標記或分期", "isTarget": false }],
+        "note": "檢測覆蓋率與健保現況"
+      },
+      {
+        "line": "1L",
+        "title": "第一線標準治療",
         "highlight": true,
         "regimens": [
-          { "name": "string", "detail": "string", "isTarget": false }
+          { "name": "目標藥品方案", "detail": "核心療效與定位", "isTarget": true },
+          { "name": "主要競品方案", "detail": "對照療效", "isTarget": false }
         ],
-        "note": "string"
-      }
-    ], // 必須剛好 4 欄
-    "notes": "string"
-  },
-  "competitorLandscape": {
-    "competitors": [
+        "note": "台灣健保給付與臨床首選地位"
+      },
       {
-        "drug": "string",
-        "company": "string",
-        "moa": "string",
-        "efficacy": "string",
-        "safety": "string",
-        "nhiStatus": "string",
-        "differentiation": "string",
-        "isTarget": true
+        "line": "2L",
+        "title": "第二線治療",
+        "highlight": false,
+        "regimens": [{ "name": "後線方案", "detail": "惡化後銜接治療", "isTarget": false }],
+        "note": "健保轉線規範"
+      },
+      {
+        "line": "3L+ / Adjuvant",
+        "title": "早期輔助或後線",
+        "highlight": false,
+        "regimens": [{ "name": "延伸適應症或後線方案", "detail": "臨床擴展定位", "isTarget": false }],
+        "note": "未來給付擴張方向"
       }
-    ], // 4 筆（第 1 筆為目標藥品 isTarget:true，其餘 3 筆主要競品）
-    "strategicInsight": "string (必填，2 句競爭態勢總結)",
-    "tfdaLicenseSummary": "string (TFDA 西藥許可證盤點：核准適應症、原廠與同成分學名藥／生物相似藥持證狀況)",
-    "notes": "string"
-  }
-}`;
-
-    const schemaPartB = `{
-  "clinicalPipeline": {
+    ],
+    "notes": "講者備忘稿"
+  }`,
+      competitorLandscape: `"competitorLandscape": {
+    "competitors": [
+      { "drug": "目標藥品（第1筆必填）", "company": "原廠", "moa": "機轉", "efficacy": "關鍵 PFS/OS/HR 數據", "safety": "主要不良反應", "nhiStatus": "台灣健保現況", "differentiation": "核心差異優勢", "isTarget": true },
+      { "drug": "主要競品 1", "company": "原廠", "moa": "機轉", "efficacy": "療效數據", "safety": "安全性", "nhiStatus": "健保現況", "differentiation": "比較優劣", "isTarget": false },
+      { "drug": "主要競品 2", "company": "原廠", "moa": "機轉", "efficacy": "療效數據", "safety": "安全性", "nhiStatus": "健保現況", "differentiation": "比較優劣", "isTarget": false },
+      { "drug": "標準或傳統對照藥", "company": "原廠/學名藥", "moa": "機轉", "efficacy": "療效數據", "safety": "安全性", "nhiStatus": "健保現況", "differentiation": "比較定位", "isTarget": false }
+    ],
+    "strategicInsight": "2 句競爭態勢與差異化勝出關鍵總結（必填）",
+    "tfdaLicenseSummary": "TFDA 西藥許可證盤點與同成分學名藥持證狀況",
+    "notes": "講者備忘稿"
+  }`,
+      clinicalPipeline: `"clinicalPipeline": {
     "trials": [
-      { "nctId": "string", "title": "string", "phase": "string", "status": "string", "sponsor": "string", "enrollment": "string" }
-    ], // 4 到 5 筆（優先使用提供的 ClinicalTrials.gov 真實資料）
+      { "nctId": "NCT編號", "title": "試驗名稱", "phase": "Phase 3", "status": "狀態", "sponsor": "贊助商", "enrollment": "收案數" }
+    ],
     "publications": [
-      { "pmid": "string", "title": "string", "journal": "string", "year": "string" }
-    ], // 3 到 4 筆（優先使用提供的 PubMed 真實資料）
-    "lcmSummary": "string (必填，生命週期管理與競品管線威脅總結)",
-    "notes": "string"
-  },
-  "marketSizing": {
+      { "pmid": "PMID編號", "title": "論文標題", "journal": "期刊", "year": "年份" }
+    ],
+    "lcmSummary": "2-3 句生命週期管理（新適應症／早期輔助／劑型延伸）與競品管線威脅總結（必填）",
+    "notes": "講者備忘稿"
+  }`,
+      marketSizing: `"marketSizing": {
     "currency": "NT$ 億元 (TWD 100M)",
-    "formula": "string (Bottom-Up 推估公式，注意單位：1 億元 = 10,000 萬元；例如 1,000 人 × 年藥費 35 萬元 = 3.5 億元)",
-    "assumptions": ["string (3 點藥價、治療期間 DoT、市佔率與成長假設)"],
+    "formula": "Bottom-Up 公式（注意 1 億元 = 10,000 萬元；例：1,000 人 × 年藥費 35 萬元 = 3.5 億元）",
+    "assumptions": ["藥價與折讓假設", "平均治療期間 DoT 假設", "5 年市佔與自費滲透假設"],
     "forecast": [
-      { "year": "Year 1 (2026)", "patients": 1000, "nhiRevenue": 3.5, "selfPayRevenue": 0.8, "totalRevenue": 4.3 }
-    ], // 必須剛好 5 年 (Year 1 ~ Year 5)，金額單位為「新台幣億元」純數字，且 totalRevenue = nhiRevenue + selfPayRevenue
-    "biaComparison": "string (必填，對照 CDE HTA 財務衝擊分析 BIA 與健保歷年申報量×給付價之合理性驗證)",
+      { "year": "Year 1 (2026)", "patients": 1000, "nhiRevenue": 2.8, "selfPayRevenue": 0.7, "totalRevenue": 3.5 },
+      { "year": "Year 2 (2027)", "patients": 1150, "nhiRevenue": 3.2, "selfPayRevenue": 0.8, "totalRevenue": 4.0 },
+      { "year": "Year 3 (2028)", "patients": 1300, "nhiRevenue": 3.6, "selfPayRevenue": 0.9, "totalRevenue": 4.5 },
+      { "year": "Year 4 (2029)", "patients": 1450, "nhiRevenue": 4.0, "selfPayRevenue": 1.0, "totalRevenue": 5.0 },
+      { "year": "Year 5 (2030)", "patients": 1600, "nhiRevenue": 4.4, "selfPayRevenue": 1.1, "totalRevenue": 5.5 }
+    ],
+    "biaComparison": "對照 CDE HTA 財務衝擊分析 BIA 與健保申報金額之合理性驗證（必填）",
     "nhiClaimsBenchmark": {
-      "dataSource": "string (若無上傳 CSV 請填 'AI 依健保公開給付價與申報趨勢推估')",
+      "dataSource": "AI 依健保公開給付價與申報趨勢推估",
       "priceHistory": [
-        { "code": "string", "spec": "string", "startPrice": 5000, "latestPrice": 4000, "changePct": "-20.0%", "period": "string" }
+        { "code": "健保代碼或規格", "spec": "規格", "startPrice": 5000, "latestPrice": 4200, "changePct": "-16.0%", "period": "2021-2025" }
       ],
       "yearlyClaims": [
-        { "year": "2023", "volume": 100000, "avgPrice": 4200, "grossRevenueTwd100M": 4.2 }
-      ], // 近 3-4 年健保表面申報金額對照
-      "triangulationNote": "string (Top-Down 健保申報值 vs. Bottom-Up 預估 vs. MEA 折讓差異說明)"
+        { "year": "2022", "volume": 80000, "avgPrice": 4500, "grossRevenueTwd100M": 3.6 },
+        { "year": "2023", "volume": 90000, "avgPrice": 4300, "grossRevenueTwd100M": 3.87 },
+        { "year": "2024", "volume": 100000, "avgPrice": 4200, "grossRevenueTwd100M": 4.2 }
+      ],
+      "triangulationNote": "Top-Down 健保申報值 vs. Bottom-Up 預估 vs. MEA 折讓差異說明"
     },
-    "notes": "string"
-  },
-  "strategyAndRisks": {
+    "notes": "講者備忘稿"
+  }`,
+      strategyAndRisks: `"strategyAndRisks": {
     "barriers": [
-      { "title": "string", "detail": "string" }
-    ], // 必須剛好 3 筆
+      { "title": "給付與核價障礙 1", "detail": "具體健保財務衝擊、MEA 或事前審查挑戰說明" },
+      { "title": "臨床與競品風險 2", "detail": "同類競品壓力、安全性監測或處方習慣挑戰" },
+      { "title": "專利與市場風險 3", "detail": "藥價調整、LOE 或學名藥威脅" }
+    ],
     "recommendations": [
-      { "pillar": "string (如 Market Access / Diagnostics / Medical & Commercial)", "action": "string" }
-    ], // 必須剛好 3 筆
-    "patentLinkageLoe": "string (TFDA 西藥專利連結 LOE 到期年份與學名藥／生物相似藥 P4 挑戰評估)",
-    "notes": "string"
-  },
-  "sources": [
-    { "type": "string", "title": "string", "url": "string" }
-  ]
-}`;
+      { "pillar": "Market Access（健保准入）", "action": "具體 MEA／價量協議、適應症擴充或次族群精準給付策略" },
+      { "pillar": "Medical & Diagnostics（醫學與檢測）", "action": "臨床指引推廣、真實世界數據 RWE 與生物標記檢測覆蓋方案" },
+      { "pillar": "Commercial & LCM（商業與生命週期）", "action": "專科醫院覆蓋、早期線別卡位與防禦學名藥策略" }
+    ],
+    "patentLinkageLoe": "TFDA 西藥專利連結 LOE 到期年份與學名藥／生物相似藥 P4 挑戰評估",
+    "notes": "講者備忘稿"
+  }`,
+      sources: `"sources": [
+    { "type": "NHIA / CDE HTA", "title": "來源標題", "url": "https://..." }
+  ]`
+    };
+
+    const buildSchema = (keys) => `{\n  ${keys.map((k) => SECTION_SCHEMAS[k]).join(',\n  ')}\n}`;
 
     const compactResearch =
       provider === 'groq' && stage2Res.text.length > 2600
@@ -550,7 +793,7 @@ window.AgentEngine = (function () {
         ? publications.slice(0, 4).map((p) => `PMID:${p.pmid} | ${p.journal} (${p.year}) | ${p.title}`).join('\n')
         : '（無直接回傳，請依調研報告補充關鍵樞紐文獻）';
 
-    const stage3System = '你是一位頂尖醫藥商業策略顧問與資料結構化專家。你只輸出嚴格合法的 JSON 物件，所有欄位都必須完整填寫不可留空，數值與單位（1 億元 = 10,000 萬元）務必正確。';
+    const stage3System = '你是一位頂尖醫藥商業策略顧問與資料結構化專家。你必須只輸出嚴格合法的單一 JSON 物件，完全遵守指定的英文鍵名（camelCase），所有陣列與文字欄位都必須完整填寫真實且有深度的繁體中文分析，嚴禁留空陣列或省略任何指定頂層欄位。數值與單位（1 億元 = 10,000 萬元）務必正確。';
 
     async function runJsonCall(promptText) {
       if (provider === 'gemini') {
@@ -581,6 +824,7 @@ window.AgentEngine = (function () {
         systemInstruction: stage3System,
         userPrompt: promptText,
         jsonMode: provider === 'groq',
+        maxTokens: 4096,
         extraHeaders,
         onLog
       });
@@ -595,20 +839,40 @@ window.AgentEngine = (function () {
           .join('\n')}\n`
       : '';
 
-    const promptA = `請根據以下台灣 HTA 與市場調研資料，嚴格輸出「第 1–5 頁」之完整合法 JSON（繁體中文，保留醫學英文縮寫如 PFS, OS, HR, EASI, MEA, BIA, ICER）：
+    // 3A: Slides 1-3 (meta, analogBenchmark, executiveSummary, marketAndHta, patientFunnel)
+    const prompt3A = `請根據以下台灣 HTA 與市場調研資料，為「${drugName}」嚴格輸出「第 1–3 頁」之完整合法 JSON（繁體中文，保留醫學英文縮寫如 PFS, OS, HR, MEA, BIA, ICER）。
+注意：executiveSummary.takeaways 必填 3-4 點、marketAndHta 的 diseaseBurden / htaFindings / intlHta 全部必填、patientFunnel.stages 必填 5 層遞減人數，嚴禁留空！
 ${twGovBlockA}
 === 調研報告 ===
 ${compactResearch}
 
-=== JSON Schema (Part A，所有欄位必填) ===
-${schemaPartA}`;
+=== 必須輸出的 JSON 結構（請嚴格使用以下鍵名，不可省略任何區塊）===
+${buildSchema(['meta', 'analogBenchmark', 'executiveSummary', 'marketAndHta', 'patientFunnel'])}`;
 
-    const resA = await runJsonCall(promptA);
-    const partA = safeParseJson(resA.text);
+    const res3A = await runJsonCall(prompt3A);
+    const part3A = safeParseJson(res3A.text);
 
-    onLog(`第 1–5 頁完成！接著建構第 6–9 頁（臨床管線、5 年市場規模預測、准入策略）...`, 'ok');
+    onLog(`第 1–3 頁完成！接著建構第 4–5 頁（臨床治療路徑、競品與健保對照矩陣）...`, 'ok');
 
-    const funnelStages = partA?.patientFunnel?.stages || [];
+    // 3B: Slides 4-5 (treatmentAlgorithm, competitorLandscape)
+    const resolvedDrug = part3A?.meta?.drugName || drugName;
+    const resolvedInd = part3A?.meta?.indication || indication || '主要適應症';
+    const prompt3B = `請為藥品「${resolvedDrug}」（適應症：${resolvedInd}）嚴格輸出「第 4–5 頁」之完整合法 JSON。
+注意：treatmentAlgorithm.columns 必須剛好 4 欄（Diagnostic / 1L / 2L / 3L+），competitorLandscape.competitors 必須剛好 4 筆（第 1 筆為目標藥品 isTarget:true，其餘 3 筆為台灣臨床主要競品）且 strategicInsight 必填！
+${twGovBlockA}
+=== 調研摘要 ===
+${compactResearch.slice(0, 2000)}
+
+=== 必須輸出的 JSON 結構（請嚴格使用以下鍵名，不可省略任何區塊）===
+${buildSchema(['treatmentAlgorithm', 'competitorLandscape'])}`;
+
+    const res3B = await runJsonCall(prompt3B);
+    const part3B = safeParseJson(res3B.text);
+
+    onLog(`第 4–5 頁完成！接著建構第 6–9 頁（臨床管線、5 年市場規模預測、給付障礙與准入策略）...`, 'ok');
+
+    const normalizedPreC = normalizeDeckData({ ...part3A, ...part3B });
+    const funnelStages = normalizedPreC.patientFunnel?.stages || [];
     const targetPatientsHint =
       funnelStages.length > 0
         ? `參考已建立之病患漏斗最終目標人數：${funnelStages[funnelStages.length - 1].stage} = ${funnelStages[funnelStages.length - 1].count} 人`
@@ -631,12 +895,14 @@ ${schemaPartA}`;
       : '';
 
     const analogHintB =
-      partA?.analogBenchmark?.isUnlaunchedInTaiwan && partA?.analogBenchmark?.analogDrug
-        ? `【台灣未上市新藥 — Analog 市場推論基準】標竿類似品：${partA.analogBenchmark.analogDrug}（${partA.analogBenchmark.analogTaiwanStatus || ''}）。選定與調整理由：${partA.analogBenchmark.selectionRationale || ''}。請以該類似品的台灣健保藥價／滲透率為錨點，結合目標新藥差異化係數推估 5 年台灣市場規模，並在 biaComparison 與 assumptions 中明確說明！`
+      normalizedPreC.analogBenchmark?.isUnlaunchedInTaiwan && normalizedPreC.analogBenchmark?.analogDrug
+        ? `【台灣未上市新藥 — Analog 市場推論基準】標竿類似品：${normalizedPreC.analogBenchmark.analogDrug}（${normalizedPreC.analogBenchmark.analogTaiwanStatus || ''}）。選定與調整理由：${normalizedPreC.analogBenchmark.selectionRationale || ''}。請以該類似品的台灣健保藥價／滲透率為錨點，結合目標新藥差異化係數推估 5 年台灣市場規模，並在 biaComparison 與 assumptions 中明確說明！`
         : '';
 
-    const promptB = `請為藥品「${partA?.meta?.drugName || drugName}」（適應症：${partA?.meta?.indication || indication || '主要適應症'}）嚴格輸出「第 6–9 頁」之完整合法 JSON。
+    // 3C: Slides 6-9 (clinicalPipeline, marketSizing, strategyAndRisks, sources)
+    const prompt3C = `請為藥品「${resolvedDrug}」（適應症：${resolvedInd}）嚴格輸出「第 6–9 頁」之完整合法 JSON。
 務必確認數學單位正確：1 新台幣億元 = 100,000,000 元 = 10,000 萬元（例：1,000 人 × 年藥費 35 萬元 = 3.5 億元）。
+注意：marketSizing.forecast 必須剛好 5 年、strategyAndRisks.barriers 必須剛好 3 筆、strategyAndRisks.recommendations 必須剛好 3 筆，嚴禁省略 strategyAndRisks！
 ${targetPatientsHint}
 ${analogHintB}
 ${nhiCsvBlock}${patentBlockB}
@@ -649,13 +915,68 @@ ${compactTrials}
 === 即時 PubMed 文獻查詢結果 ===
 ${compactPubs}
 
-=== JSON Schema (Part B，所有欄位必填，forecast 必須剛好 5 年、barriers 3 筆、recommendations 3 筆) ===
-${schemaPartB}`;
+=== 必須輸出的 JSON 結構（請嚴格使用以下鍵名，不可省略任何區塊）===
+${buildSchema(['clinicalPipeline', 'marketSizing', 'strategyAndRisks', 'sources'])}`;
 
-    const resB = await runJsonCall(promptB);
-    const partB = safeParseJson(resB.text);
+    const res3C = await runJsonCall(prompt3C);
+    const part3C = safeParseJson(res3C.text);
 
-    const deckData = { ...partA, ...partB };
+    let deckData = normalizeDeckData({ ...part3A, ...part3B, ...part3C });
+
+    // Self-Healing Completeness Verification: auto-repair any missing or blank slide sections
+    const missingSections = findMissingSections(deckData);
+    if (missingSections.length > 0) {
+      const slideMap = {
+        executiveSummary: '第1頁摘要洞察',
+        marketAndHta: '第2頁市場與HTA',
+        patientFunnel: '第3頁病患漏斗',
+        treatmentAlgorithm: '第4頁治療路徑',
+        competitorLandscape: '第5頁競品矩陣',
+        clinicalPipeline: '第6頁臨床管線',
+        marketSizing: '第7頁市場規模',
+        strategyAndRisks: '第8頁風險與策略'
+      };
+      onLog(
+        `偵測到部分頁面內容不齊全（${missingSections.map((k) => slideMap[k] || k).join('、')}），自動啟動補生成修復...`,
+        'warn'
+      );
+
+      // Repair in small batches of 2 sections per call so free/small models never truncate
+      for (let i = 0; i < missingSections.length; i += 2) {
+        const batch = missingSections.slice(i, i + 2);
+        try {
+          const repairPrompt = `請為藥品「${resolvedDrug}」（適應症：${resolvedInd}）補齊以下缺漏的台灣市場與健保 HTA 簡報章節，嚴格輸出合法 JSON（所有陣列與欄位都必須填滿具體、專業的繁體中文內容，絕對不可留空）：
+
+=== 調研參考 ===
+${compactResearch.slice(0, 1800)}
+
+=== 必須補齊的 JSON 區塊 ===
+${buildSchema(batch)}`;
+          const repairRes = await runJsonCall(repairPrompt);
+          const repairedRaw = safeParseJson(repairRes.text);
+          const repairedNorm = normalizeDeckData(repairedRaw);
+
+          for (const key of batch) {
+            if (key === 'executiveSummary') {
+              if (repairedNorm.executiveSummary.kpis.length > 0 && deckData.executiveSummary.kpis.length === 0) {
+                deckData.executiveSummary.kpis = repairedNorm.executiveSummary.kpis;
+              }
+              if (repairedNorm.executiveSummary.takeaways.length > 0) {
+                deckData.executiveSummary.takeaways = repairedNorm.executiveSummary.takeaways;
+              }
+              if (repairedNorm.executiveSummary.notes && !deckData.executiveSummary.notes) {
+                deckData.executiveSummary.notes = repairedNorm.executiveSummary.notes;
+              }
+            } else if (repairedNorm[key]) {
+              deckData[key] = repairedNorm[key];
+            }
+          }
+          onLog(`✅ 已成功補齊：${batch.map((k) => slideMap[k] || k).join('、')}`, 'ok');
+        } catch (repairErr) {
+          onLog(`補齊 ${batch.join(', ')} 時發生錯誤：${repairErr.message}`, 'warn');
+        }
+      }
+    }
 
     // Guarantee ClinicalTrials & PubMed tables are populated from live APIs if model omitted them
     if (!deckData.clinicalPipeline) deckData.clinicalPipeline = {};

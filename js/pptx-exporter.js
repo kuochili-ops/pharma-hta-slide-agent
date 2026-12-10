@@ -124,11 +124,16 @@ window.PptxExporter = (function () {
         x: 0.88, y: 4.65, w: 11.5, h: 0.3,
         fontFace: FONT, fontSize: 10.5, bold: true, color: '5EEAD4'
       });
-      const bullets = (deck.executiveSummary?.takeaways || []).map((t) => ({
-        text: t,
-        options: { bullet: true, fontSize: 11, color: 'E2E8F0', breakLine: true, paraSpaceAfter: 6 }
-      }));
-      s.addText(bullets, { x: 0.88, y: 5.0, w: 11.55, h: 1.85, fontFace: FONT, valign: 'top' });
+      const bullets = (deck.executiveSummary?.takeaways || [])
+        .map((t) => (typeof t === 'string' ? t : (t?.detail || t?.text || t?.title || '')))
+        .filter(Boolean)
+        .map((t) => ({
+          text: t,
+          options: { bullet: true, fontSize: 11, color: 'E2E8F0', breakLine: true, paraSpaceAfter: 6 }
+        }));
+      if (bullets.length > 0) {
+        s.addText(bullets, { x: 0.88, y: 5.0, w: 11.55, h: 1.85, fontFace: FONT, valign: 'top' });
+      }
 
       if (deck.executiveSummary?.notes) s.addNotes(deck.executiveSummary.notes);
     }
@@ -475,6 +480,7 @@ window.PptxExporter = (function () {
           legendFontFace: FONT,
           legendFontSize: 9,
           showValue: true,
+          dataLabelFormatCode: '0.0',
           dataLabelColor: C.white,
           dataLabelFontSize: 8.5,
           catAxisLabelFontFace: FONT,
