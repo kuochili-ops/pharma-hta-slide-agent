@@ -7,20 +7,20 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+TC:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css?v=12" />
+  <link rel="stylesheet" href="css/styles.css?v=13" />
   <!-- PptxGenJS for native client-side .pptx generation -->
   <script defer src="https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js"></script>
   <!-- PDF.js for client-side HTA PDF text extraction (enables free text LLMs like Groq/OpenRouter to read HTA PDFs) -->
   <script defer src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
   <!-- Application modules (classic script order works on both file:// and http://) -->
-  <script defer src="js/demo-data.js?v=12"></script>
-  <script defer src="js/nhi-data-analyzer.js?v=12"></script>
-  <script defer src="js/tw-gov-data-analyzer.js?v=12"></script>
-  <script defer src="js/research-tools.js?v=12"></script>
-  <script defer src="js/agent-engine.js?v=12"></script>
-  <script defer src="js/slide-renderer.js?v=12"></script>
-  <script defer src="js/pptx-exporter.js?v=12"></script>
-  <script defer src="js/app.js?v=12"></script>
+  <script defer src="js/demo-data.js?v=13"></script>
+  <script defer src="js/nhi-data-analyzer.js?v=13"></script>
+  <script defer src="js/tw-gov-data-analyzer.js?v=13"></script>
+  <script defer src="js/research-tools.js?v=13"></script>
+  <script defer src="js/agent-engine.js?v=13"></script>
+  <script defer src="js/slide-renderer.js?v=13"></script>
+  <script defer src="js/pptx-exporter.js?v=13"></script>
+  <script defer src="js/app.js?v=13"></script>
 </head>
 <body>
   <div class="app-shell">
@@ -186,7 +186,7 @@
                 value="http://localhost:11434/v1"
                 placeholder="Ollama: http://localhost:11434/v1"
               />
-              <p class="field-hint">Ollama 請以 <code>OLLAMA_ORIGINS=* ollama serve</code> 啟動；LM Studio 請開啟 CORS。</p>
+              <p class="field-hint">Ollama（如 <code>qwen3.8:27b</code>）請設定環境變數 <code>OLLAMA_ORIGINS=*</code> 並重啟；LM Studio 請開啟 CORS。</p>
             </div>
             <div class="form-group" id="apiKeyGroup">
               <label for="apiKeyInput">

@@ -31,6 +31,7 @@
       link: 'https://ollama.com/',
       placeholder: '',
       models: [
+        { value: 'qwen3.8:27b', label: 'qwen3.8:27b（本機推薦・繁中推理佳）' },
         { value: 'qwen2.5:7b', label: 'qwen2.5:7b（請按「偵測可用模型」讀取本機清單）' },
         { value: 'llama3.1:8b', label: 'llama3.1:8b' }
       ]
@@ -173,7 +174,13 @@
         showToast('未偵測到可用模型，請確認金鑰或本機服務已啟動');
       }
     } catch (err) {
-      if (!silent) showToast(`偵測失敗：${err.message}`);
+      if (!silent) {
+        if (provider === 'local') {
+          showToast(`偵測失敗：無法連線本機 Ollama，請確認已設定 OLLAMA_ORIGINS=* 並重啟 Ollama（${err.message}）`);
+        } else {
+          showToast(`偵測失敗：${err.message}`);
+        }
+      }
     } finally {
       els.btnRefreshModels.textContent = '🔄 偵測可用模型';
     }

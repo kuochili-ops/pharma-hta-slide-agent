@@ -418,13 +418,29 @@ window.AgentEngine = (function () {
 
     if (provider === 'local') {
       const base = (localBaseUrl || 'http://localhost:11434/v1').replace(/\/+$/, '');
-      const res = await fetch(`${base}/models`);
-      if (!res.ok) throw new Error(`無法連線至 ${base}/models (HTTP ${res.status})`);
-      const data = await res.json();
-      const list = (data.data || data.models || []).map((m) => {
-        const id = m.id || m.name;
-        return { value: id, label: `${id}（本機模型）` };
-      });
+      let list = [];
+      try {
+        const res = await fetch(`${base}/models`);
+        if (res.ok) {
+          const data = await res.json();
+          list = (data.data || data.models || []).map((m) => {
+            const id = m.id || m.name;
+            return { value: id, label: `${id}（本機模型）` };
+          });
+        }
+      } catch (_) {}
+      if (list.length === 0) {
+        // Fallback to native Ollama tags endpoint
+        const nativeBase = base.replace(/\/v1$/i, '');
+        const res2 = await fetch(`${nativeBase}/api/tags`);
+        if (!res2.ok) throw new Error(`無法連線至 ${nativeBase}/api/tags (HTTP ${res2.status})`);
+        const data2 = await res2.json();
+        list = (data2.models || []).map((m) => {
+          const id = m.name || m.model;
+          return { value: id, label: `${id}（本機模型）` };
+        });
+      }
+      list.sort((a, b) => (/qwen/i.test(a.value) ? 0 : 1) - (/qwen/i.test(b.value) ? 0 : 1) || a.value.localeCompare(b.value));
       return list;
     }
 
