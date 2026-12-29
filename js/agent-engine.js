@@ -13,11 +13,12 @@ window.AgentEngine = (function () {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
-  async function callOpenAICompatible({ endpoint, apiKey, model, systemInstruction, userPrompt, jsonMode = false, maxTokens = 4096, extraHeaders = {}, onLog = () => {} }) {
+  async function callOpenAICompatible({ endpoint, apiKey, model, systemInstruction, userPrompt, jsonMode = false, maxTokens = 4096, extraHeaders = {}, provider = '', onLog = () => {} }) {
+    const effectiveMaxTokens = (provider === 'local' || provider === 'openrouter') ? Math.max(maxTokens, 8192) : maxTokens;
     const body = {
       model,
       temperature: jsonMode ? 0.2 : 0.35,
-      max_tokens: maxTokens,
+      max_tokens: effectiveMaxTokens,
       messages: [
         ...(systemInstruction ? [{ role: 'system', content: systemInstruction }] : []),
         { role: 'user', content: userPrompt }
@@ -25,6 +26,10 @@ window.AgentEngine = (function () {
     };
     if (jsonMode) {
       body.response_format = { type: 'json_object' };
+    }
+    // Thinking models (e.g. Ollama qwen3.8) can burn all tokens on hidden reasoning and return empty content
+    if (provider === 'local') {
+      body.reasoning_effort = 'none';
     }
 
     const headers = { 'Content-Type': 'application/json', ...extraHeaders };
@@ -40,9 +45,18 @@ window.AgentEngine = (function () {
 
       if (res.ok) {
         const data = await res.json();
-        const text = data?.choices?.[0]?.message?.content?.trim() || '';
-        if (!text) throw new Error('模型未回傳有效內容，請稍後重試。');
-        return { text, groundedSources: [] };
+        const msg = data?.choices?.[0]?.message || {};
+        const text = (msg.content || '').trim();
+        if (text) return { text, groundedSources: [] };
+
+        if (attempt < maxAttempts) {
+          onLog(`模型回傳空正文（常見於免費路由超時或思考段耗盡 Token），自動重試（第 ${attempt}/${maxAttempts - 1} 次）...`, 'warn');
+          await sleep(3000);
+          continue;
+        }
+        const salvage = (msg.reasoning || msg.reasoning_content || '').trim();
+        if (!jsonMode && salvage.length > 80) return { text: salvage, groundedSources: [] };
+        throw new Error('模型未回傳有效內容（免費路由超時或思考段耗盡 Token），請重試或切換本機 Ollama qwen3.8:27b。');
       }
 
       let errMsg = `API 錯誤 (HTTP ${res.status})`;
@@ -52,6 +66,11 @@ window.AgentEngine = (function () {
       } catch (_) {}
 
       const isRateLimit = res.status === 429 || /rate limit|try again in/i.test(errMsg);
+      if (res.status === 400 && body.reasoning_effort && attempt < maxAttempts) {
+        delete body.reasoning_effort;
+        onLog('此伺服器不支援 reasoning_effort，改以標準參數重試...', 'warn');
+        continue;
+      }
       if (isRateLimit && attempt < maxAttempts) {
         const match = errMsg.match(/try again in\s+([\d.]+)\s*s/i);
         const waitSec = match ? Math.min(45, Math.ceil(parseFloat(match[1])) + 3) : 12;
@@ -608,6 +627,8 @@ window.AgentEngine = (function () {
         systemInstruction: researchSystemPrompt,
         userPrompt: researchPromptText,
         jsonMode: false,
+        maxTokens: (provider === 'local' || provider === 'openrouter') ? 8192 : 4096,
+        provider,
         extraHeaders,
         onLog
       });
@@ -839,8 +860,9 @@ window.AgentEngine = (function () {
         model,
         systemInstruction: stage3System,
         userPrompt: promptText,
-        jsonMode: provider === 'groq',
-        maxTokens: 4096,
+        jsonMode: provider === 'groq' || provider === 'local',
+        maxTokens: (provider === 'local' || provider === 'openrouter') ? 8192 : 4096,
+        provider,
         extraHeaders,
         onLog
       });
@@ -1114,7 +1136,8 @@ ${buildSchema(batch)}`;
       model,
       systemInstruction,
       userPrompt,
-      jsonMode: jsonMode && provider === 'groq',
+      jsonMode: jsonMode && (provider === 'groq' || provider === 'local'),
+      provider,
       extraHeaders,
       onLog
     });
