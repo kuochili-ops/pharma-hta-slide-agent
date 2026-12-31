@@ -534,7 +534,7 @@ window.PptxExporter = (function () {
         nextY += 1.55;
       } else {
         s.addShape('roundRect', { x: 8.38, y: nextY, w: 4.32, h: 0.66, fill: { color: 'F1F5F9' }, line: { color: C.border, pt: 0.75 } });
-        s.addText('未匯入健保署 CSV（防幻覺機制已鎖定不捷造歷年申報數據；可於左側 2B 區匯入 CSV 自動帶入實測值）', { x: 8.48, y: nextY + 0.03, w: 4.12, h: 0.6, fontFace: FONT, fontSize: 8, color: C.muted, valign: 'middle' });
+        s.addText('未匯入健保署 CSV（防幻覺機制已鎖定不捏造歷年申報數據；可於左側 2B 區匯入 CSV 自動帶入實測值）', { x: 8.48, y: nextY + 0.03, w: 4.12, h: 0.6, fontFace: FONT, fontSize: 8, color: C.muted, valign: 'middle' });
         nextY += 0.76;
       }
 

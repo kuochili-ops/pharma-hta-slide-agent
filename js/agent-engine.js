@@ -561,22 +561,22 @@ window.AgentEngine = (function () {
     const verifiedFactSheet = (() => {
       const L = [];
       if (openFdaLabel) {
-        L.push(`【美國 FDA 官方仕單（openFDA，已查核，原廠、劇量、禁忌、樞紐試驗數據必須嚴格以此為準，不可自行替換原廠或修改劇量）】`);
+        L.push(`【美國 FDA 官方仿單（openFDA，已查核，原廠、劑量、禁忌、樞紐試驗數據必須嚴格以此為準，不可自行替換原廠或修改劑量）】`);
         L.push(`- 原廠／持證商：${openFdaLabel.manufacturer || '（未載明）'}；美國商品名：${openFdaLabel.brandName || ''}；給藥途徑：${openFdaLabel.route || ''}`);
         if (openFdaLabel.indications) L.push(`- 官方適應症：${openFdaLabel.indications}`);
-        if (openFdaLabel.dosage) L.push(`- 官方劇量與用法：${openFdaLabel.dosage}`);
+        if (openFdaLabel.dosage) L.push(`- 官方劑量與用法：${openFdaLabel.dosage}`);
         if (openFdaLabel.boxedWarning) L.push(`- 黑框警語：${openFdaLabel.boxedWarning}`);
         if (openFdaLabel.contraindications) L.push(`- 禁忌：${openFdaLabel.contraindications}`);
-        if (openFdaLabel.clinicalStudies) L.push(`- 樞紐試驗數據（仕單 Clinical Studies，療效數字必須從此引用，不可自行編造）：${openFdaLabel.clinicalStudies}`);
+        if (openFdaLabel.clinicalStudies) L.push(`- 樞紐試驗數據（仿單 Clinical Studies，療效數字必須從此引用，不可自行編造）：${openFdaLabel.clinicalStudies}`);
         if (openFdaLabel.adverseReactions) L.push(`- 不良反應：${openFdaLabel.adverseReactions}`);
       } else {
-        L.push('【openFDA 查無美國仕單】原廠、劇量、療效數字若無把握，請標註「待查核」，嚴禁捷造精確數字與建立試驗名稱。');
+        L.push('【openFDA 查無美國仿單】原廠、劑量、療效數字若無把握，請標註「待查核」，嚴禁捏造精確數字與虛構試驗名稱。');
       }
       L.push('【台灣官方資料邊界規則】');
       if (nhiCsvFiles.length > 0 && !nhiBenchmark) {
-        L.push('- 已查核使用者上傳之健保 CSV：目標藥品健保收載紀錄 = 0 筆（台灣健保尚未收載）。嚴禁捷造健保給付決議、共擬會議同意給付、健保支付價與歷年申報量價表。');
+        L.push('- 已查核使用者上傳之健保 CSV：目標藥品健保收載紀錄 = 0 筆（台灣健保尚未收載）。嚴禁捏造健保給付決議、共擬會議同意給付、健保支付價與歷年申報量價表。');
       } else if (nhiCsvFiles.length === 0 && !useSearch) {
-        L.push('- 目前無聯網且未上傳台灣健保／TFDA CSV：嚴禁捷造「健保已給付」、TFDA 核准年月、CDE 評估報告的 ICER/BIA 數字、第 7 頁歷年申報量價表；未查核之台灣 HTA、專利 LOE、國際 HTA 結論請明確標註「未查核／模型假設」。');
+        L.push('- 目前無聯網且未上傳台灣健保／TFDA CSV：嚴禁捏造「健保已給付」、TFDA 核准年月、CDE 評估報告的 ICER/BIA 數字、第 7 頁歷年申報量價表；未查核之台灣 HTA、專利 LOE、國際 HTA 結論請明確標註「未查核／模型假設」。');
       }
       L.push('- 所有算術（人數×年藥費）請確實驗算；第 1 頁 KPI 必須與第 7 頁預測金額一致。');
       return `\n=== 事實鎖定表（Verified Fact Sheet，違反即視為錯誤）===\n${L.join('\n')}\n`;
@@ -1146,7 +1146,7 @@ ${buildSchema(batch)}`;
         url: ''
       })),
       ...(openFdaLabel
-        ? [{ type: 'openFDA / DailyMed', title: `FDA 官方仕單：${openFdaLabel.brandName || openFdaLabel.genericName}（${openFdaLabel.manufacturer}）`, url: openFdaLabel.url }]
+        ? [{ type: 'openFDA / DailyMed', title: `FDA 官方仿單：${openFdaLabel.brandName || openFdaLabel.genericName}（${openFdaLabel.manufacturer}）`, url: openFdaLabel.url }]
         : []),
       ...(Array.isArray(deckData.sources) ? deckData.sources : []),
       ...stage2Res.groundedSources.slice(0, 8),

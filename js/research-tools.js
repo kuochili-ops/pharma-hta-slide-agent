@@ -103,7 +103,7 @@ window.ResearchTools = (function () {
   async function fetchOpenFdaLabel(drugName, log = () => {}) {
     const term = normalizeQueryTerm(drugName);
     if (!term || /[\u4e00-\u9fff]/.test(term)) return null;
-    log(`查詢 openFDA 官方仕單: ${term}...`);
+    log(`查詢 openFDA 官方仿單: ${term}...`);
     const clean = (arr, n) => (Array.isArray(arr) ? arr.join(' ') : String(arr || '')).replace(/\s+/g, ' ').trim().slice(0, n);
     const tryField = async (field) => {
       const url = `https://api.fda.gov/drug/label.json?search=openfda.${field}:%22${encodeURIComponent(term)}%22&limit=1`;
@@ -115,7 +115,7 @@ window.ResearchTools = (function () {
     try {
       const r = (await tryField('generic_name')) || (await tryField('brand_name'));
       if (!r) {
-        log(`openFDA 查無「${term}」美國仕單（可能尚未在美國上市），原廠與劇量將由模型推估並標註待查核`, 'warn');
+        log(`openFDA 查無「${term}」美國仿單（可能尚未在美國上市），原廠與劑量將由模型推估並標註待查核`, 'warn');
         return null;
       }
       const o = r.openfda || {};
@@ -132,7 +132,7 @@ window.ResearchTools = (function () {
         clinicalStudies: clean(r.clinical_studies, 1200),
         url: `https://dailymed.nlm.nih.gov/dailymed/search.cfm?query=${encodeURIComponent(term)}`
       };
-      log(`openFDA 官方仕單命中：${label.brandName}（原廠：${label.manufacturer}）`, 'ok');
+      log(`openFDA 官方仿單命中：${label.brandName}（原廠：${label.manufacturer}）`, 'ok');
       return label;
     } catch (err) {
       log(`openFDA 查詢略過（${err.message}）`, 'warn');
