@@ -20,7 +20,7 @@
   <select id="prov"><option value="local">本機 Ollama</option><option value="groq">Groq（需 API Key）</option></select>
   模型：<input id="model" value="qwen3.8:27b" size="28" />
   Groq API Key：<input id="key" type="password" size="30" placeholder="gsk_…（只留在本頁記憶體，不上傳）" />
-  <button id="go">執行</button>
+  套件：<select id="suite"><option value="base">基本（無 CSV）</option><option value="nhi">健保 CSV（Voclosporin 查無／Ibrutinib 命中）</option></select> <button id="go">執行</button>
 </p>
 <pre id="out">idle</pre>
 <script>
@@ -61,22 +61,67 @@ function evaluate(drug, deck) {
     if (/13\.3|9\.9|16\.4|9\.1/.test(eff)) C('(b) 若出現 PFS，須為 DUO 13.3 vs 9.9 或 ≥2 線 16.4 vs 9.1', /13\.3[^;；]*9\.9|16\.4[^;；]*9\.1/.test(eff), eff.slice(0, 160));
     if (/mg/.test(dosageTxt)) C('(b) 若出現劑量，須為 25 mg（或 15 mg）BID', /25\s*mg|15\s*mg/.test(dosageTxt), dosageTxt.slice(0, 120));
   }
+  C('(b) meta.dosage 由程式從仿單擷取（含 mg）', /\d\s*mg/i.test(deck.meta.dosage) && /\[FDA-1\]/.test(deck.meta.dosage), deck.meta.dosage);
+  if (drug === 'Voclosporin') C('(b) Voclosporin 劑量 23.7 mg', /23\.7\s*mg/.test(deck.meta.dosage), deck.meta.dosage);
+  if (drug === 'Duvelisib') C('(b) Duvelisib 劑量 25 mg', /25\s*mg/.test(deck.meta.dosage), deck.meta.dosage);
+  {
+    const first = String((deck.competitorLandscape.competitors[0] || {}).efficacy || '').split('；')[0];
+    const sid = (first.match(/\[([A-Z][A-Za-z0-9-]*)\]\s*$/) || [])[1] || '';
+    const want = first === '查無資料' || !first ? /未取得/ : /^FDA-/.test(sid) ? /FDA/ : /^PM-/.test(sid) ? /PubMed/ : /^CT-/.test(sid) ? /ClinicalTrials/ : /官方實證/;
+    C('(b) 第 1 頁療效 note 與實際來源一致', want.test(deck.executiveSummary.kpis[0].note), `${sid} / ${deck.executiveSummary.kpis[0].note}`);
+  }
   let renderOk = true, renderErr = '';
   try { window.SlideRenderer.getSlides(deck).forEach((s) => s.render()); } catch (e) { renderOk = false; renderErr = String(e); }
   C('(b) 九頁皆可渲染', renderOk, renderErr);
   return checks;
 }
 
-async function runAll(provider, model, apiKey) {
+function csvFile(text, name) { return new File([text], name, { type: 'text/csv' }); }
+// Synthetic NHIA-format fixtures (no real NHIA download is available on this machine): Ibrutinib is listed, Voclosporin is not.
+function nhiFixtures() {
+  const price = '藥品代號,藥品英文名稱,藥品中文名稱,成分,規格量,支付價,有效起日,有效迄日\nKC1,Imbruvica,億珂,Ibrutinib,140MG,1533,1100101,9991231\nKC2,Benlysta,貝利斯塔,Belimumab,120MG,5000,1110101,9991231\n';
+  const claims = '費用年,藥品代號,分組名稱,醫令量合計\n113,KC1,Ibrutinib,50000\n114,KC1,Ibrutinib,60000\n';
+  return [csvFile(price, 'nhi_price.csv'), csvFile(claims, 'nhi_claims.csv')];
+}
+
+function evaluateNhi(drug, deck) {
+  const checks = [];
+  const C = (name, ok, detail) => checks.push({ name, ok: !!ok, detail: detail || '' });
+  const t = deck.competitorLandscape.competitors[0];
+  const bench = deck.marketSizing.nhiClaimsBenchmark;
+  if (drug === 'Ibrutinib') {
+    C('(b) 健保 CSV 命中 → nhiClaimsBenchmark 不為 null', !!bench && bench.matchedCount > 0, JSON.stringify(bench && { m: bench.matchedCount }));
+    C('(b) 目標藥健保欄位由程式填「已收載…NT$ 1533 [NHI-CSV]」', /已收載/.test(t.nhiStatus) && /1533/.test(t.nhiStatus) && /NHI-CSV/.test(t.nhiStatus), t.nhiStatus);
+    const y = bench && bench.yearlyClaims && bench.yearlyClaims.slice(-1)[0];
+    C('(b) 114 年 Top-Down = 60,000 × 1,533 = 0.92 億（程式計算）', y && y.volume === 60000 && Math.abs(y.grossRevenueTwd100M - 0.92) < 0.006, JSON.stringify(y));
+    C('(b) 第 1 頁健保／藥證 KPI 顯示「已收載」', (deck.executiveSummary.kpis.find((k) => k.label === '台灣健保／藥證') || {}).value === '已收載');
+  } else {
+    C('(b) 健保 CSV 實查 0 筆 → nhiClaimsBenchmark = null', bench === null);
+    C('(b) 目標藥健保欄位顯示「實查 0 筆」', /實查 0 筆/.test(t.nhiStatus), t.nhiStatus);
+    C('(b) 健保占比 0%', (deck.marketSizing.forecast || []).every((f) => f.nhiRevenue === 0));
+    C('(b) 沒有任何「已收載／已給付」字樣', !/已收載|已給付|同意給付/.test(JSON.stringify({ c: deck.competitorLandscape.competitors[0], e: deck.executiveSummary, m: deck.marketAndHta }).replace(/尚未收載|未收載/g, '')));
+  }
+  let ok = true, err = '';
+  try { window.SlideRenderer.getSlides(deck).forEach((s) => s.render()); } catch (e) { ok = false; err = String(e); }
+  C('(b) 九頁皆可渲染', ok, err);
+  return checks;
+}
+
+async function runAll(provider, model, apiKey, suite) {
   const out = document.getElementById('out');
-  const report = { provider, model, startedAt: new Date().toISOString(), drugs: {} };
-  for (const drug of ['Voclosporin', 'Duvelisib']) {
+  const report = { provider, model, suite: suite || 'base', startedAt: new Date().toISOString(), drugs: {} };
+  const cases = suite === 'nhi'
+    ? [{ drug: 'Ibrutinib', files: nhiFixtures(), ev: evaluateNhi }]
+    : [{ drug: 'Voclosporin', files: [], ev: evaluate }, { drug: 'Duvelisib', files: [], ev: evaluate }];
+  for (const cs of cases) {
+    const drug = cs.drug;
     const logs = [];
     const t0 = Date.now();
-    out.textContent = `running ${drug}…`;
+    beacon('start ' + drug);
+    out.textContent = `running ${drug} (${report.suite})…`;
     try {
-      const deck = await window.AgentEngine.run({ drugName: drug, indication: '', provider, apiKey, model, onLog: (m) => logs.push(m) });
-      const checks = evaluate(drug, deck);
+      const deck = await window.AgentEngine.run({ drugName: drug, indication: '', nhiCsvFiles: cs.files, provider, apiKey, model, onLog: (m) => { logs.push(m); beacon(drug + ' | ' + m); } });
+      const checks = cs.ev(drug, deck);
       report.drugs[drug] = {
         seconds: Math.round((Date.now() - t0) / 1000),
         pass: checks.filter((c) => c.ok).length, total: checks.length, checks,
@@ -86,7 +131,10 @@ async function runAll(provider, model, apiKey) {
         kpis: deck.executiveSummary.kpis,
         takeaways: deck.executiveSummary.takeaways,
         competitors: deck.competitorLandscape.competitors,
+        treatment: deck.treatmentAlgorithm.columns.map((c) => ({ line: c.line, title: c.title, regimens: c.regimens.map((r) => r.name) })),
+        strategy: deck.strategyAndRisks,
         funnel: deck.patientFunnel.stages, forecast: deck.marketSizing.forecast, assumptions: deck.marketSizing.assumptions,
+        nhiBenchmark: deck.marketSizing.nhiClaimsBenchmark,
         logs: logs.slice(-40)
       };
     } catch (e) {
@@ -96,6 +144,13 @@ async function runAll(provider, model, apiKey) {
   report.finishedAt = new Date().toISOString();
   return report;
 }
+function beacon(msg) {
+  const url = new URLSearchParams(location.search).get('reportUrl');
+  if (!url) return;
+  try { fetch(url.replace(/report$/, 'progress'), { method: 'POST', body: String(msg) }); } catch (e) {}
+}
+window.addEventListener('error', (e) => beacon('PAGE_ERROR ' + e.message));
+window.addEventListener('unhandledrejection', (e) => beacon('PAGE_REJECTION ' + (e.reason && e.reason.stack || e.reason)));
 
 async function main() {
   const q = new URLSearchParams(location.search);
@@ -105,11 +160,11 @@ async function main() {
     const url = q.get('reportUrl');
     if (url) { try { await fetch(url, { method: 'POST', body: JSON.stringify(report) }); } catch (e) {} }
   };
-  document.getElementById('go').onclick = async () => finish(await runAll(document.getElementById('prov').value, document.getElementById('model').value, document.getElementById('key').value));
+  document.getElementById('go').onclick = async () => finish(await runAll(document.getElementById('prov').value, document.getElementById('model').value, document.getElementById('key').value, document.getElementById('suite').value));
   if (q.get('e2e')) {
     document.getElementById('prov').value = q.get('e2e') === 'groq' ? 'groq' : 'local';
     if (q.get('model')) document.getElementById('model').value = q.get('model');
-    await finish(await runAll(q.get('e2e') === 'groq' ? 'groq' : 'local', document.getElementById('model').value, q.get('key') || ''));
+    await finish(await runAll(q.get('e2e') === 'groq' ? 'groq' : 'local', document.getElementById('model').value, q.get('key') || '', q.get('suite') || 'base'));
   }
 }
 main();

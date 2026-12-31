@@ -85,6 +85,7 @@ window.NhiDataAnalyzer = (function () {
 
   function formatRocDate(raw) {
     const s = String(raw || '').replace(/[^0-9]/g, '');
+    if (s.startsWith('999')) return '9999-12-31';
     if (s.length === 7) {
       const y = parseInt(s.slice(0, 3), 10) + 1911;
       return `${y}-${s.slice(3, 5)}-${s.slice(5, 7)}`;

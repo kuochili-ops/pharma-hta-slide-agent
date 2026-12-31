@@ -44,37 +44,49 @@ window.DeckValidator = (function () {
     /^\s*\d{1,2}(?:[、)）]|\.(?!\d))\s*/g
   ];
 
+  // Taiwan-topic whitelist (v19): a sentence that touches the topic must cite the matching evidence, number or not.
+  const FOREIGN_REG = /FDA|EMA|PMDA|NMPA|美國|歐盟|日本|中國/;
+  const TW_CTX = /台灣|臺灣|TFDA|國內|本國/;
   const DOMAIN_RULES = [
     {
       key: 'nhi',
       flag: 'hasNhiCsvMatch',
       label: '健保詞',
-      re: /同意給付|已納入健保|健保已給付|健保已收載|健保支付價|給付規定\s*\d+\.\d+|歷年申報量|共擬.{0,8}給付|納入健保給付/
+      re: /健保|給付|收載|支付/,
+      acceptId: (id) => /^NHI-CSV(?:-\d+)?$/.test(id)
     },
     {
       key: 'tfda',
       flag: 'hasTfdaCsvMatch',
-      label: 'TFDA 詞',
-      re: /TFDA\s*(?:已|於[^，。；]{0,10})?核准|已獲\s*TFDA|TFDA\s*許可證|西藥許可證[^，。；]{0,10}核准|於\s*20\d{2}\s*年[^，。；]{0,6}月[^，。；]{0,4}核准上市/
+      label: 'TFDA／藥證／上市詞',
+      test: (s) => {
+        if (/藥證|許可證|TFDA|罕藥|專案進口|代理/i.test(s)) return true;
+        if (/核准|上市/.test(s)) return !(FOREIGN_REG.test(s) && !TW_CTX.test(s));
+        return false;
+      },
+      acceptId: (id) => id === 'TW-TFDA'
     },
     {
       key: 'patent',
       flag: 'hasPatentCsvMatch',
-      label: '專利連結詞',
-      re: /專利連結[^，。；]{0,16}(?:20\d{2}|到期|登載)|LOE\s*(?:預計|為|於|約)?\s*20\d{2}|P4\s*挑戰/
+      label: '專利／LOE／學名藥詞',
+      re: /專利|\bLOE\b|學名藥/,
+      acceptId: (id) => id === 'TW-PATENT'
+    },
+    {
+      key: 'hta',
+      flag: 'hasUploadedPdf',
+      label: 'CDE／ICER／BIA 詞',
+      re: /ICER|QALY|門檻|\bBIA\b|共擬|\bCDE\b/,
+      acceptId: (id) => /^PDF-\d+$/.test(id)
     },
     {
       key: 'intlhta',
       flag: 'hasUploadedPdf',
-      label: '國外 HTA 結論詞',
+      label: '國外 HTA 詞',
       official: true,
-      re: /(?:NICE|CADTH|CDA-AMC|PBAC|G-BA)[^，。；]{0,18}(?:建議給付|不建議給付|建議納入|拒絕納入|核准給付|終止評估|未證實|額外效益)/i
-    },
-    {
-      key: 'cde',
-      flag: 'hasUploadedPdf',
-      label: 'CDE／HTA 詞',
-      re: /CDE\s*(?:HTA|評估|報告|推估|審查)|共擬會議|ICER\s*(?:約|為|推估|高於)?\s*(?:NT|\d)|接受門檻|願付閾值|BIA\s*(?:顯示|推估|衝擊)/
+      re: /\b(?:NICE|CADTH|CDA-AMC|PBAC|G-BA)\b/,
+      acceptId: (id, ev) => /^PDF-\d+$/.test(id) || OFFICIAL_HTA_URL.test((ev && ev.url) || '')
     }
   ];
 
@@ -91,6 +103,11 @@ window.DeckValidator = (function () {
   }
 
   function materialNumbers(sentence) {
+    return materialNumberTokens(sentence).map((x) => x.tok);
+  }
+
+  // strict = number followed by a count / dose / time unit: a "72%" in an adverse-event table must not support "72 名病人"
+  function materialNumberTokens(sentence) {
     let s = String(sentence || '');
     s = s.replace(SOURCE_TAG_RE, ' ');
     s = s.replace(/NCT\d{6,}/gi, ' ').replace(/PMID[:：]?\s*\d+/gi, ' ');
@@ -104,8 +121,9 @@ window.DeckValidator = (function () {
     while ((m = re.exec(s))) {
       const tok = m[0];
       const next = s.slice(m.index + tok.length, m.index + tok.length + 3);
-      const material = tok.includes('.') || tok.length >= 2 || /^\s*(%|％|億|萬|人|mg|個月|月|例|倍|週|天|年)/i.test(next);
-      if (material) out.push(tok);
+      const material = tok.includes('.') || tok.length >= 2 || /^\s*(%|％|億|萬|人|名|mg|個月|月|例|倍|週|天|年)/i.test(next);
+      const strict = /^\s*(人|名|例|位|mg|mcg|個月|月|年|億|萬|週|天)/i.test(next);
+      if (material) out.push({ tok, strict });
     }
     return out;
   }
@@ -190,7 +208,8 @@ window.DeckValidator = (function () {
       return null;
     }
     const nums = (String(val).replace(SOURCE_TAG_RE, ' ').match(/\d+(?:[.,]\d+)*/g) || []).map((x) => x.replace(/,/g, ''));
-    const badNum = nums.filter((n) => !numInText(n, q));
+    const qNum = normText(stripRevisedDates(f.quote));
+    const badNum = nums.filter((n) => !numInText(n, qNum));
     if (badNum.length) {
       rep.stats.replaced++;
       rep.add(path, 'number_not_in_quote', `${badNum.join(',')} ∉ quote`);
@@ -208,59 +227,211 @@ window.DeckValidator = (function () {
   }
 
   // ---------- free-text sweep ----------
+  const COMPARATIVE_RE = /優於|劣於|勝過|superior|inferior|相較(?:於)?|與[^，。；]{1,25}(?:相比|比較)/i;
+  const EFFICACY_RE = /完全緩解|緩解率|完全反應|完全腎臟反應|客觀反應|總體反應|存活|\bPFS\b|\bOS\b|\bORR\b|\bCRR\b|\bHR\b/i;
+  const ENT_STOP = new Set('superior inferior versus compare compared trial study group therapy inhibitor capsule tablet daily twice oral placebo control controlled based'.split(' '));
+  const ADVERSE_SECTION_RE = /adverse reactions\s*:[\s\S]*?(?=(?:clinical studies|drug interactions|use in specific populations|warnings and precautions|boxed warning|dosage and administration|indications and usage|contraindications)\s*:|$)/gi;
+  const PROXIMITY_WINDOW = 300;
+
+  // FDA label "Revised: 11/2022" must never support a year / month claim
+  function stripRevisedDates(s) {
+    return String(s == null ? '' : s)
+      .replace(/\b(?:last\s*)?(?:revised|revision\s*date)\s*[:：]?\s*(?:\d{1,2}\s*[/-]\s*)?(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s*)?(?:19|20)\d{2}\b/gi, ' ')
+      .replace(/\b(?:last\s*)?(?:revised|revision\s*date)\s*[:：]?\s*(?:19|20)\d{2}\s*[/-]\s*\d{1,2}\b/gi, ' ');
+  }
+
+  function evNum(e, maskAE) {
+    if (e._numNorm == null) e._numNorm = normText(stripRevisedDates(e.text));
+    if (!maskAE) return e._numNorm;
+    if (e._numNoAE == null) e._numNoAE = e._numNorm.replace(ADVERSE_SECTION_RE, ' ');
+    return e._numNoAE;
+  }
+
+  function positionsOf(tok, strict, hay) {
+    const esc = String(tok).replace(/\./g, '\\.');
+    const re = new RegExp('(?<![\\d.])' + esc + '(?!\\d|\\.\\d' + (strict ? '|\\s*%' : '') + ')', 'g');
+    const out = [];
+    let m;
+    while ((m = re.exec(hay))) out.push(m.index);
+    return out;
+  }
+
+  // smallest window that contains every distinct number; true when it fits inside `win` characters
+  function cooccur(items, hay, win) {
+    const uniq = [];
+    const seen = new Set();
+    items.forEach((it) => {
+      const k = it.tok + '|' + (it.strict ? 1 : 0);
+      if (!seen.has(k)) {
+        seen.add(k);
+        uniq.push(it);
+      }
+    });
+    const lists = uniq.map((it) => positionsOf(it.tok, it.strict, hay));
+    if (lists.some((l) => !l.length)) return false;
+    if (lists.length === 1) return true;
+    const merged = [];
+    lists.forEach((l, i) => l.forEach((p) => merged.push([p, i])));
+    merged.sort((a, b) => a[0] - b[0]);
+    const cnt = new Array(lists.length).fill(0);
+    let have = 0;
+    let left = 0;
+    for (let right = 0; right < merged.length; right++) {
+      const ri = merged[right][1];
+      if (cnt[ri]++ === 0) have++;
+      while (have === lists.length) {
+        if (merged[right][0] - merged[left][0] <= win) return true;
+        const li = merged[left][1];
+        if (--cnt[li] === 0) have--;
+        left++;
+      }
+    }
+    return false;
+  }
+
+  function numbersGrounded(items, evs, mask) {
+    if (!items.length) return { ok: true, missing: [] };
+    for (const e of evs) {
+      if (cooccur(items, evNum(e, mask), PROXIMITY_WINDOW)) return { ok: true, missing: [] };
+    }
+    if (evs.length >= 2) {
+      // composite sentence over several sources: each number must at least exist in one of them
+      const miss = items.filter((it) => !evs.some((e) => positionsOf(it.tok, it.strict, evNum(e, mask)).length));
+      return miss.length ? { ok: false, missing: miss.map((m) => m.tok) } : { ok: true, missing: [] };
+    }
+    const hay = evs.length ? evNum(evs[0], mask) : '';
+    const miss = items.filter((it) => !positionsOf(it.tok, it.strict, hay).length);
+    return { ok: false, missing: miss.length ? miss.map((m) => m.tok) : ['（數字未在同一段落內同時出現）'] };
+  }
+
+  function entityTokens(sent) {
+    const t = String(sent || '').replace(SOURCE_TAG_RE, ' ').replace(/NCT\d+/gi, ' ');
+    const out = new Set();
+    (t.match(/[A-Za-z][A-Za-z-]{3,}/g) || []).forEach((w) => {
+      const l = w.toLowerCase();
+      if (BENIGN_WORDS.has(l) || ENT_STOP.has(l) || COMMON_ACRONYMS.has(w.toUpperCase())) return;
+      out.add(l);
+    });
+    return [...out];
+  }
+
+  function properNames(sent) {
+    const t = String(sent || '').replace(SOURCE_TAG_RE, ' ').replace(/NCT\d+/gi, ' ');
+    const out = new Set();
+    (t.match(/\b[A-Z][a-z]+[A-Z][A-Za-z]*\b|\b[A-Z][a-z]{3,}\b/g) || []).forEach((w) => {
+      const l = w.toLowerCase();
+      if (BENIGN_WORDS.has(l) || ENT_STOP.has(l) || COMMON_ACRONYMS.has(w.toUpperCase())) return;
+      out.add(l);
+    });
+    return [...out];
+  }
+
+  function allowedNames(ctx) {
+    const s = new Set();
+    const add = (v) =>
+      String(v || '')
+        .toLowerCase()
+        .split(/[^a-z0-9-]+/)
+        .filter((w) => w.length >= 3)
+        .forEach((w) => s.add(w));
+    add(ctx.drugName);
+    Object.values(ctx.competitorNames || {}).forEach(add);
+    [ctx.openFdaLabel].concat(Object.values(ctx.competitorLabels || {})).forEach((l) => {
+      if (l) [l.brandName, l.genericName, l.manufacturer].forEach(add);
+    });
+    return s;
+  }
+
   function sweepText(path, text, o) {
-    const { byId, scopes, ctx, rep } = o;
+    const { byId } = o;
+    const scopes = o.scopes;
+    const rep = o.rep || Report();
     const hay = scopeHay(byId, scopes);
+    const ctx = o.ctx || {};
+    const allowed = allowedNames(ctx);
     const kept = [];
     const sentences = splitSentences(text);
+    const drop = (reason, detail) => {
+      rep.stats.removed++;
+      rep.add(path, reason, detail);
+    };
     sentences.forEach((raw) => {
       rep.stats.checked++;
       let sent = raw;
       const ids = citedIds(sent);
       const validIds = ids.filter((id) => byId[id] && scopeOk(byId[id], scopes));
-      const usesUser = validIds.some((id) => id.startsWith('USER-'));
 
       // unknown tags are removed from the visible text
       ids.forEach((id) => {
         if (!byId[id]) sent = sent.replace(`[${id}]`, '');
       });
 
-      // 1) prohibited claims, four independent switches
+      // 1) Taiwan / foreign-HTA topics are whitelisted by evidence type, whether or not the sentence has numbers
       for (const rule of DOMAIN_RULES) {
-        const officialCited = rule.official && validIds.some((id) => OFFICIAL_HTA_URL.test(byId[id].url || ''));
-        if (rule.re.test(sent) && !ctx[rule.flag] && !usesUser && !officialCited) {
-          rep.stats.removed++;
-          rep.add(path, `prohibited_${rule.key}_claim`, `${rule.label}: ${sent.slice(0, 80)}`);
+        const hit = rule.test ? rule.test(sent) : rule.re.test(sent);
+        if (!hit) continue;
+        const ok = validIds.some((id) => {
+          const ev = byId[id];
+          if (rule.acceptId(id, ev) && (ctx[rule.flag] !== false || (rule.official && OFFICIAL_HTA_URL.test(ev.url || '')))) return true;
+          // a [USER-n] tag only exempts a topic the user message itself talks about
+          return id.startsWith('USER-') && (rule.test ? rule.test(ev.text || '') : rule.re.test(ev.text || ''));
+        });
+        if (!ok) {
+          drop(`prohibited_${rule.key}_claim`, `${rule.label}: ${sent.slice(0, 80)}`);
           return;
         }
       }
       // 2) NCT ids must exist in evidence
       const ncts = sent.match(/NCT\d{6,}/gi) || [];
       if (ncts.some((n) => !byId[`CT-${n.toUpperCase()}`])) {
-        rep.stats.removed++;
-        rep.add(path, 'unknown_trial_id', sent.slice(0, 80));
+        drop('unknown_trial_id', sent.slice(0, 80));
         return;
       }
       // 3) trial acronyms must appear in this drug's own evidence
       const bad = acronymsOf(sent).filter((a) => !hay.includes(a.toLowerCase()));
       if (bad.length) {
-        rep.stats.removed++;
-        rep.add(path, 'acronym_not_in_drug_evidence', `${bad.join(',')} :: ${sent.slice(0, 60)}`);
+        drop('acronym_not_in_drug_evidence', `${bad.join(',')} :: ${sent.slice(0, 60)}`);
         return;
       }
-      // 4) every material number must be inside the evidence it cites
-      const nums = materialNumbers(sent);
-      if (nums.length) {
-        if (validIds.length === 0) {
-          rep.stats.removed++;
-          rep.add(path, 'number_without_valid_source_tag', sent.slice(0, 80));
+      // 4) company / drug proper names must exist in the evidence (or be the target / known competitors)
+      if (!o.skipProperNames) {
+        const pn = properNames(sent).filter((n) => !hay.includes(n) && !allowed.has(n));
+        if (pn.length) {
+          drop('proper_name_not_in_evidence', `${pn.join(',')} :: ${sent.slice(0, 60)}`);
           return;
         }
-        const citedHay = validIds.map((id) => evNorm(byId[id])).join(' \n ');
-        const missing = nums.filter((n) => !numInText(n, citedHay));
-        if (missing.length) {
-          rep.stats.removed++;
-          rep.add(path, 'number_not_in_cited_source', `${missing.join(',')} :: ${sent.slice(0, 60)}`);
+      }
+      // 5) comparative claims need one evidence that mentions every drug named
+      if (COMPARATIVE_RE.test(sent)) {
+        if (!validIds.length) {
+          drop('comparative_without_source', sent.slice(0, 80));
+          return;
+        }
+        const ents = entityTokens(sent);
+        const needPlacebo = ents.length < 2 && /安慰劑|對照組|placebo/i.test(sent);
+        const okEv = validIds.some((id) => {
+          const h = evNorm(byId[id]);
+          return ents.every((t) => h.includes(t)) && (!needPlacebo || /placebo|control|comparator|安慰劑/.test(h));
+        });
+        if (!okEv) {
+          drop('comparative_missing_drugs', `${ents.join(',')} :: ${sent.slice(0, 60)}`);
+          return;
+        }
+      }
+      // 6) every material number must sit in ONE passage (≤300 chars) of the cited evidence
+      const items = materialNumberTokens(sent);
+      if (items.length) {
+        let evs = validIds.map((id) => byId[id]);
+        if (!evs.length) {
+          if (!o.allowImplicitScopeNumbers) {
+            drop('number_without_valid_source_tag', sent.slice(0, 80));
+            return;
+          }
+          evs = Object.values(byId).filter((e) => scopeOk(e, scopes));
+        }
+        const g = numbersGrounded(items, evs, EFFICACY_RE.test(sent));
+        if (!g.ok) {
+          drop('number_not_in_cited_source', `${g.missing.join(',')} :: ${sent.slice(0, 60)}`);
           return;
         }
       }
@@ -268,6 +439,23 @@ window.DeckValidator = (function () {
       kept.push(sent);
     });
     return kept.join('');
+  }
+
+  // FDA label: first sentence of DOSAGE AND ADMINISTRATION that carries a dose, extracted by code (not by the model)
+  function extractFdaDosage(label, byId) {
+    let raw = (label && (label.fullDosage || label.dosage)) || '';
+    if (!raw && byId['FDA-1']) {
+      const m = String(byId['FDA-1'].text || '').match(/DOSAGE AND ADMINISTRATION:\s*([\s\S]*?)(?:\n[A-Z][A-Z &]+:|$)/);
+      raw = m ? m[1] : '';
+    }
+    raw = String(raw).replace(/\s+/g, ' ').trim();
+    if (!raw) return '';
+    const sents = raw.split(/(?<=[.;!?])\s+(?=[A-Z(])/);
+    let hit = sents.find((s) => /\b\d+(?:\.\d+)?\s*mg\b/i.test(s)) || sents.find((s) => /\b\d+(?:\.\d+)?\s*(?:mcg|µg|ug|mL|IU|units?|g)\b/i.test(s));
+    if (!hit) return '';
+    hit = hit.replace(/^\s*(?:\(\s*[\d.,\s]+\)\s*)?(?:\d+(?:\.\d+)*\s+)?(?:DOSAGE AND ADMINISTRATION\s+)?/i, '').replace(/^\s*(?:\d+(?:\.\d+)*\s+)?(?:[A-Z][A-Za-z,&/-]*(?:\s+[A-Z][A-Za-z,&/-]*){0,5}\s+)?(?=(?:The|Recommended|Administer|Take|Initiate|Start)\b)/, '');
+    hit = hit.length > 220 ? hit.slice(0, 217).replace(/\s+\S*$/, '') + '…' : hit;
+    return `${hit} [FDA-1]`;
   }
 
   // names such as regimen labels / drug names: numbers must exist somewhere in the drug's own evidence
@@ -307,6 +495,7 @@ window.DeckValidator = (function () {
   function computeFunnel(pf, ctx, byId, rep) {
     const fail = { stages: [], finalExact: 0, anyAssumption: true, note: '' };
     if (!pf) return fail;
+    const so = { byId, scopes: ['target'], ctx, rep };
     let base = null;
     const epi = ctx.twGovData && ctx.twGovData.govEpi;
     if (epi && epi.totalPatients > 0) {
@@ -337,7 +526,7 @@ window.DeckValidator = (function () {
       } else {
         exact = v;
       }
-      if (exact != null) base = { exact, label: bi.label || '台灣母數', isAssumption, tag, note };
+      if (exact != null) base = { exact, label: sweepText('patientFunnel.baseInput.label', bi.label, so) || '台灣母數', isAssumption, tag, note };
     }
     if (!base) return fail;
 
@@ -358,11 +547,11 @@ window.DeckValidator = (function () {
       }
       prev = prev * (rate / 100);
       stages.push({
-        stage: `${i + 2}. ${st.stage || '次族群'}`,
+        stage: `${i + 2}. ${sweepText(`patientFunnel.steps[${i}].stage`, st.stage, so) || '次族群'}`,
         exactCount: prev,
         isAssumption: isA,
         ratePct: rate,
-        assumption: `${st.assumption ? String(st.assumption).replace(SOURCE_TAG_RE, '') + '；' : ''}比率 ${rate}%${isA ? '（' + TAG_ASSUMPTION + '）' : tag}`
+        assumption: `${(() => { const a = sweepText(`patientFunnel.steps[${i}].assumption`, st.assumption, so).replace(SOURCE_TAG_RE, ''); return a ? a + '；' : ''; })()}比率 ${rate}%${isA ? '（' + TAG_ASSUMPTION + '）' : tag}`
       });
     });
     const top = stages[0].exactCount || 1;
@@ -457,6 +646,7 @@ window.DeckValidator = (function () {
     const indicationF = checkField('meta.indication', meta.indication, byId, T, rep);
     const moaF = checkField('meta.moa', meta.moa, byId, T, rep);
     const dosageF = checkField('meta.dosage', meta.dosage, byId, T, rep);
+    const detDosage = extractFdaDosage(label, byId);
     const deck = {};
     deck.meta = {
       drugName: ctx.drugName,
@@ -465,7 +655,7 @@ window.DeckValidator = (function () {
       company,
       indication: indicationF ? indicationF.value : label && label.indications ? `（FDA 仿單英文摘要）${label.indications.slice(0, 160)}…` : NO_DATA,
       moa: moaF ? moaF.value : NO_DATA,
-      dosage: dosageF ? dosageF.value : NO_DATA,
+      dosage: detDosage || (dosageF ? dosageF.value : NO_DATA),
       taiwanLaunchStatus: tfdaStatus,
       generatedAt: new Date().toISOString().slice(0, 10),
       isDemo: false,
@@ -531,12 +721,12 @@ window.DeckValidator = (function () {
       columns: (Array.isArray(taRaw.columns) ? taRaw.columns : []).slice(0, 4).map((c, ci) => {
         const regimens = [];
         (Array.isArray(c.regimens) ? c.regimens : []).slice(0, 4).forEach((r, ri) => {
-          const nm = String(r.name || '');
-          if (!nm || !checkNameNumbers(`treatmentAlgorithm.columns[${ci}].regimens[${ri}].name`, nm, o)) return;
+          const nm = sweepText(`treatmentAlgorithm.columns[${ci}].regimens[${ri}].name`, String(r.name || ''), Object.assign({}, o, { allowImplicitScopeNumbers: true }));
+          if (!nm) return;
           regimens.push({ name: nm, detail: sweepText(`treatmentAlgorithm.columns[${ci}].regimens[${ri}].detail`, r.detail, o), isTarget: !!r.isTarget });
         });
         if (regimens.length === 0) regimens.push({ name: NO_DATA, detail: '', isTarget: false });
-        return { line: c.line || `Line ${ci + 1}`, title: c.title || '', highlight: !!c.highlight, regimens, note: sweepText(`treatmentAlgorithm.columns[${ci}].note`, c.note, o) };
+        return { line: sweepText(`treatmentAlgorithm.columns[${ci}].line`, c.line, o) || `Line ${ci + 1}`, title: sweepText(`treatmentAlgorithm.columns[${ci}].title`, c.title, o) || '', highlight: !!c.highlight, regimens, note: sweepText(`treatmentAlgorithm.columns[${ci}].note`, c.note, o) };
       }),
       notes: sweepText('treatmentAlgorithm.notes', taRaw.notes, o)
     };
@@ -615,8 +805,8 @@ window.DeckValidator = (function () {
 
     // ----- Slide 8 -----
     const srRaw = raw.strategyAndRisks || {};
-    const barriers = (Array.isArray(srRaw.barriers) ? srRaw.barriers : []).slice(0, 3).map((b, i) => ({ title: String(b.title || '').replace(SOURCE_TAG_RE, ''), detail: sweepText(`strategyAndRisks.barriers[${i}].detail`, b.detail, o) || NO_DATA }));
-    const recs = (Array.isArray(srRaw.recommendations) ? srRaw.recommendations : []).slice(0, 3).map((b, i) => ({ pillar: String(b.pillar || ''), action: sweepText(`strategyAndRisks.recommendations[${i}].action`, b.action, o) || NO_DATA }));
+    const barriers = (Array.isArray(srRaw.barriers) ? srRaw.barriers : []).slice(0, 3).map((b, i) => ({ title: sweepText(`strategyAndRisks.barriers[${i}].title`, String(b.title || ''), o) || NO_DATA, detail: sweepText(`strategyAndRisks.barriers[${i}].detail`, b.detail, o) || NO_DATA }));
+    const recs = (Array.isArray(srRaw.recommendations) ? srRaw.recommendations : []).slice(0, 3).map((b, i) => ({ pillar: sweepText(`strategyAndRisks.recommendations[${i}].pillar`, String(b.pillar || ''), o) || NO_DATA, action: sweepText(`strategyAndRisks.recommendations[${i}].action`, b.action, o) || NO_DATA }));
     deck.strategyAndRisks = {
       barriers: barriers.length ? barriers : [{ title: NO_DATA, detail: '' }],
       recommendations: recs.length ? recs : [{ pillar: NO_DATA, action: '' }],
@@ -664,8 +854,10 @@ window.DeckValidator = (function () {
 
     // ----- Slide 1 (all deterministic) -----
     const firstEff = competitors[0] && competitors[0].efficacy && competitors[0].efficacy !== NO_DATA ? competitors[0].efficacy.split('；')[0] : NO_DATA;
+    const effSid = (firstEff.match(/\[([A-Z][A-Za-z0-9-]*)\]\s*$/) || [])[1] || '';
+    const effNote = firstEff === NO_DATA ? '未取得可驗證療效數據' : /^FDA-/.test(effSid) ? `FDA 官方仿單數據 [${effSid}]` : /^PM-/.test(effSid) ? `PubMed 文獻摘要 [${effSid}]` : /^CT-/.test(effSid) ? `ClinicalTrials.gov 登記 [${effSid}]` : /^PDF-/.test(effSid) ? `上傳 HTA 報告 [${effSid}]` : /^USER-/.test(effSid) ? `${TAG_USER} [${effSid}]` : '官方實證數據';
     const kpis = [
-      { label: '核心臨床療效', value: firstEff.length > 34 ? firstEff.slice(0, 33) + '…' : firstEff, note: firstEff === NO_DATA ? '未取得 FDA 仿單療效數據' : 'FDA 官方仿單數據' },
+      { label: '核心臨床療效', value: firstEff.length > 34 ? firstEff.slice(0, 33) + '…' : firstEff, note: effNote },
       funnel.stages.length
         ? { label: '年度目標病患', value: `${Math.round(funnel.finalExact).toLocaleString('en-US')} 人`, note: funnel.anyAssumption ? `漏斗含${TAG_ASSUMPTION}（第 3 頁）` : '依官方統計（第 3 頁）' }
         : { label: '年度目標病患', value: '資料不足', note: '缺少可驗證的母數' },
@@ -719,8 +911,21 @@ window.DeckValidator = (function () {
       (deck.strategyAndRisks.barriers || []).forEach((b, i) => (b.detail = fix(`strategyAndRisks.barriers[${i}].detail`, b.detail) || NO_DATA));
       (deck.strategyAndRisks.recommendations || []).forEach((b, i) => (b.action = fix(`strategyAndRisks.recommendations[${i}].action`, b.action) || NO_DATA));
     }
+    if (deck.patientFunnel) (deck.patientFunnel.stages || []).forEach((s, i) => (s.stage = s.stage.replace(/^(\d+\.\s*)(.*)$/, (m, a, b) => a + (fix(`patientFunnel.stages[${i}].stage`, b) || '次族群'))));
+    if (deck.strategyAndRisks) {
+      (deck.strategyAndRisks.barriers || []).forEach((b, i) => (b.title = fix(`strategyAndRisks.barriers[${i}].title`, b.title) || NO_DATA));
+      (deck.strategyAndRisks.recommendations || []).forEach((b, i) => (b.pillar = fix(`strategyAndRisks.recommendations[${i}].pillar`, b.pillar) || NO_DATA));
+    }
     if (deck.treatmentAlgorithm) {
       deck.treatmentAlgorithm.notes = fix('treatmentAlgorithm.notes', deck.treatmentAlgorithm.notes);
+      const oi = Object.assign({}, o, { allowImplicitScopeNumbers: true });
+      deck.treatmentAlgorithm.columns = (deck.treatmentAlgorithm.columns || []).map((c, ci) => {
+        c.line = fix(`treatmentAlgorithm.columns[${ci}].line`, c.line) || `Line ${ci + 1}`;
+        c.title = fix(`treatmentAlgorithm.columns[${ci}].title`, c.title) || '';
+        c.regimens = (c.regimens || []).map((r, ri) => Object.assign(r, { name: sweepText(`treatmentAlgorithm.columns[${ci}].regimens[${ri}].name`, r.name, oi) })).filter((r) => r.name);
+        if (!c.regimens.length) c.regimens = [{ name: NO_DATA, detail: '', isTarget: false }];
+        return c;
+      });
       (deck.treatmentAlgorithm.columns || []).forEach((c, ci) => {
         c.note = fix(`treatmentAlgorithm.columns[${ci}].note`, c.note);
         (c.regimens || []).forEach((r, ri) => (r.detail = fix(`treatmentAlgorithm.columns[${ci}].regimens[${ri}].detail`, r.detail)));
@@ -765,5 +970,5 @@ window.DeckValidator = (function () {
     return rep;
   }
 
-  return { compose, sweepFinal, recompute, sweepText: (t, o) => sweepText('text', t, o), materialNumbers, numInText, normText, checkField, computeFunnel, computeForecast, makeCtx, Report, TW_POPULATION, NO_DATA, UNVERIFIED, TAG_ASSUMPTION, TAG_USER };
+  return { compose, sweepFinal, recompute, sweepText: (t, o) => sweepText('text', t, o), materialNumbers, materialNumberTokens, extractFdaDosage, stripRevisedDates, numInText, normText, checkField, computeFunnel, computeForecast, makeCtx, Report, TW_POPULATION, NO_DATA, UNVERIFIED, TAG_ASSUMPTION, TAG_USER };
 })();

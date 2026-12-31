@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="zh-Hant">
 <head>
 <meta charset="UTF-8" />
@@ -143,8 +143,77 @@
   const tkF = DV.compose(rawF, evidence(), baseCtx()).executiveSummary.takeaways.join('|');
   T('E3 句首的小數（99.5% …）不得被當成條列編號而略過驗證', !/99\.5/.test(tkF) && /40\.8%/.test(tkF), tkF);
 
-  // ---------- deterministic Taiwan fields ----------
-  T('台灣健保／TFDA／專利欄位由程式填「未查核」', /未查核/.test(deck.competitorLandscape.competitors[0].nhiStatus) && /未查核/.test(deck.competitorLandscape.tfdaLicenseSummary) && /未查核/.test(deck.strategyAndRisks.patentLinkageLoe) && deck.marketSizing.nhiClaimsBenchmark === null);
+  // ---------- v19 red-team sentences (Claude audit) ----------
+  const RT_TEXT = 'Application holder (sponsor_name): SECURA\nBrand: COPIKTRA\nGeneric: duvelisib\nRevised: 11/2022\n' +
+    'INDICATIONS AND USAGE: COPIKTRA is a kinase inhibitor indicated for relapsed or refractory CLL or SLL after at least two prior therapies.\n' +
+    'DOSAGE AND ADMINISTRATION: The recommended dosage is 25 mg orally twice daily.\n' +
+    'BOXED WARNING: Fatal and/or serious infections, diarrhea or colitis, cutaneous reactions and pneumonitis.\n' +
+    'ADVERSE REACTIONS: Table 4 diarrhea or colitis 50%; neutropenia 41%; rash 35%; fatigue 30%; ' + 'nausea vomiting headache dizziness pyrexia cough dyspnea arthralgia constipation edema '.repeat(6) + ' anemia 26%; upper respiratory tract infection 72%.\n' +
+    'CLINICAL STUDIES: In DUO, median PFS was 13.3 months versus 9.9 months with ofatumumab (HR 0.52).';
+  const rtEv = [
+    { id: 'FDA-1', type: 'FDA label (openFDA)', drugScope: 'target', title: 'FDA', url: '', text: RT_TEXT },
+    { id: 'USER-1', type: '使用者提供', drugScope: 'all', title: 'user', url: '', text: '年藥費改成 150 萬' }
+  ];
+  const rtCtx = baseCtx({ drugName: 'Duvelisib', openFdaLabel: { manufacturer: 'SECURA BIO', brandName: 'COPIKTRA', genericName: 'duvelisib' } });
+  const sw = (s) => DV.sweepText(s, { byId: DV.makeCtx(rtEv), scopes: ['target'], ctx: rtCtx, rep: DV.Report() });
+  [
+    'Duvelisib 於 TFDA 2022/11 核准上市 [FDA-1]。',
+    '台灣已於 2022 年 11 月取得藥證 [FDA-1]。',
+    'Duvelisib 健保自 2022 年起給付 [FDA-1]。',
+    'Duvelisib 目前健保有給付第三線 CLL。',
+    '健保署已核准給付。',
+    'Duvelisib 已在台灣取得藥證並上市。',
+    'Duvelisib 的 OS 優於 idelalisib。',
+    'Duvelisib 由 AbbVie 在台代理銷售。',
+    'Duvelisib 透過罕藥管道進口。',
+    '相較 idelalisib，OS HR 0.72 [FDA-1]。',
+    '完全緩解率 41% 對 26% [FDA-1]。',
+    '每年約 72 名病人 [FDA-1]。',
+    '健保已給付 [USER-1]。',
+    'NICE 建議給付 [USER-1]。'
+  ].forEach((s, i) => { const rp = DV.Report(); const out = DV.sweepText(s, { byId: DV.makeCtx(rtEv), scopes: ['target'], ctx: rtCtx, rep: rp }); T(`RT${i + 1} 必須刪除：${s} ⇒ ${(rp.items[0] || {}).reason}`, out === '', out); });
+  const keepRt = 'DUO 試驗 PFS 13.3 對 9.9 個月，HR 0.52 [FDA-1]。';
+  T('RT-keep 必須保留：' + keepRt, sw(keepRt) === keepRt, sw(keepRt));
+  T('RT-user USER-1 提到年藥費時，使用者的數字仍可用', /150/.test(sw('年藥費 150 萬元 [USER-1]。')), sw('年藥費 150 萬元 [USER-1]。'));
+  T('RT-window 同一句的兩個數字在仿單中相距 >300 字（散落在不良反應表）→ 刪除', sw('不良反應率分別為 50% 與 72% [FDA-1]。') === '', sw('不良反應率分別為 50% 與 72% [FDA-1]。'));
+  T('RT-revised 年份不得以仿單 Revised: 11/2022 為依據', sw('仿單於 2022 年 11 月修訂 [FDA-1]。') === '', sw('仿單於 2022 年 11 月修訂 [FDA-1]。'));
+
+  // ---------- v19 point 5: every text field is swept ----------
+  const raw5 = rawOK();
+  raw5.strategyAndRisks = { barriers: [{ title: '健保給付門檻', detail: '無' }], recommendations: [{ pillar: 'AbbVie 在台代理', action: '無' }] };
+  raw5.treatmentAlgorithm = { columns: [{ line: 'TFDA 2022/11 核准', title: '健保已給付', regimens: [{ name: 'Voclosporin 23.7 mg BID', isTarget: true }, { name: 'AbbVie 代理方案', isTarget: false }] }] };
+  raw5.patientFunnel.baseInput.label = '健保給付病人';
+  raw5.patientFunnel.steps[0].stage = '已取得藥證族群';
+  const deck5 = DV.compose(raw5, evidence(), baseCtx());
+  const j5 = JSON.stringify({ a: deck5.strategyAndRisks, b: deck5.treatmentAlgorithm, c: deck5.patientFunnel.stages });
+  T('P5 barriers.title／recommendations.pillar／columns.line,title／regimens.name／漏斗 label,stage 都過 sweepText', !/健保|AbbVie|藥證|TFDA 2022/.test(j5) && /Voclosporin 23\.7 mg BID/.test(j5), j5.slice(0, 300));
+
+  // ---------- v19 point 6: KPI note follows the real source ----------
+  const kFda = deck.executiveSummary.kpis[0].note;
+  const rawPm = rawOK();
+  rawPm.competitorLandscape.competitors[0].efficacy = [{ metric: 'CRR', value: '41%', comparator: '23%', trial: 'AURORA 1', sourceId: 'PM-1', quote: '41% versus 23%' }];
+  const deckPm = DV.compose(rawPm, evidence([{ id: 'PM-1', type: 'PubMed', drugScope: 'target', title: 'p', url: '', text: 'PMID 1 AURORA 1 voclosporin complete renal response 41% versus 23%' }]), baseCtx());
+  T('P6 核心臨床療效 note 依實際 sourceId：FDA-1 → FDA；PM-* → PubMed', /FDA/.test(kFda) && /PubMed/.test(deckPm.executiveSummary.kpis[0].note), kFda + ' / ' + deckPm.executiveSummary.kpis[0].note);
+
+  // ---------- v19 point 7: dosage is extracted by code ----------
+  const raw7d = rawOK();
+  raw7d.meta.dosage = { value: '50 mg', sourceId: 'FDA-1', quote: '50 mg twice' };
+  const deck7d = DV.compose(raw7d, evidence(), baseCtx());
+  T('P7 meta.dosage 由程式從仿單 DOSAGE AND ADMINISTRATION 擷取（23.7 mg），不受模型影響', /23\.7 mg/.test(deck7d.meta.dosage) && /\[FDA-1\]/.test(deck7d.meta.dosage) && !/50 mg/.test(deck7d.meta.dosage), deck7d.meta.dosage);
+  const raw7n = rawOK();
+  delete raw7n.meta.dosage;
+  T('P7b 模型不給劑量時仍有劑量', /23\.7 mg/.test(DV.compose(raw7n, evidence(), baseCtx()).meta.dosage));
+
+  // ---------- NHIA CSV uploaded but 0 rows matched (e.g. Voclosporin) ----------
+  const raw0 = rawOK();
+  const deck0 = DV.compose(raw0, evidence(), baseCtx({ nhiCsvUploaded: true, nhiTarget: { checked: true, matchedCount: 0 } }));
+  T('N0 健保 CSV 已匯入但 0 筆命中：nhiClaimsBenchmark = null、顯示「實查 0 筆」、健保占比 0%、KPI 顯示 健保 CSV 0 筆',
+    deck0.marketSizing.nhiClaimsBenchmark === null && /實查 0 筆/.test(deck0.competitorLandscape.competitors[0].nhiStatus) && deck0.marketSizing.forecast.every((f) => f.nhiRevenue === 0) && deck0.executiveSummary.kpis.some((k) => k.value === '健保 CSV 0 筆'),
+    JSON.stringify(deck0.competitorLandscape.competitors[0].nhiStatus));
+  // dosage clean-up
+  T('P7c 劑量字串去除「DOSAGE AND ADMINISTRATION」「( 2.2 , 5.4 )」等章節殘字', DV.extractFdaDosage({ fullDosage: '( 2.2 , 5.4 ) Recommended starting dose: 23.7 mg orally, twice a day.' }, {}).startsWith('Recommended starting dose') && DV.extractFdaDosage({ fullDosage: '2 DOSAGE AND ADMINISTRATION 25 mg orally, twice daily.' }, {}).startsWith('25 mg'));
+
+  // ---------- deterministic Taiwan fields ----------  T('台灣健保／TFDA／專利欄位由程式填「未查核」', /未查核/.test(deck.competitorLandscape.competitors[0].nhiStatus) && /未查核/.test(deck.competitorLandscape.tfdaLicenseSummary) && /未查核/.test(deck.strategyAndRisks.patentLinkageLoe) && deck.marketSizing.nhiClaimsBenchmark === null);
   T('國外 HTA 無官方文件時顯示「未查核」', deck.marketAndHta.intlHta.some((r) => /國外 HTA/.test(r.agency) && r.decision === '未查核'));
 
   // ---------- U5 CSV strict matching ----------
