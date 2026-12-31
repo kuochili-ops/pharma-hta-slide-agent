@@ -99,45 +99,166 @@ window.ResearchTools = (function () {
   }
 
   /**
-   * Fetch official US FDA label (openFDA) for deterministic grounding: manufacturer, dosing, indications, trials, AEs
+   * Fetch official US FDA label (openFDA) for deterministic grounding.
+   * v18: the approval holder comes from the drugsfda endpoint (sponsor_name); the label endpoint is the text source.
+   * Full (untruncated) section texts are kept for evidence verification; excerpts are for prompts.
    */
   async function fetchOpenFdaLabel(drugName, log = () => {}) {
     const term = normalizeQueryTerm(drugName);
     if (!term || /[\u4e00-\u9fff]/.test(term)) return null;
     log(`查詢 openFDA 官方仿單: ${term}...`);
-    const clean = (arr, n) => (Array.isArray(arr) ? arr.join(' ') : String(arr || '')).replace(/\s+/g, ' ').trim().slice(0, n);
-    const tryField = async (field) => {
-      const url = `https://api.fda.gov/drug/label.json?search=openfda.${field}:%22${encodeURIComponent(term)}%22&limit=1`;
-      const res = await fetch(url);
-      if (!res.ok) return null;
-      const data = await res.json();
-      return data.results && data.results[0] ? data.results[0] : null;
-    };
-    try {
-      const r = (await tryField('generic_name')) || (await tryField('brand_name'));
-      if (!r) {
-        log(`openFDA 查無「${term}」美國仿單（可能尚未在美國上市），原廠與劑量將由模型推估並標註待查核`, 'warn');
+    const q = encodeURIComponent(`"${term}"`);
+    const termLc = term.toLowerCase();
+    const flat = (arr) => (Array.isArray(arr) ? arr.join(' ') : String(arr || '')).replace(/\s+/g, ' ').trim();
+    const getJson = async (url) => {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) return null;
+        return await res.json();
+      } catch (_) {
         return null;
       }
+    };
+
+    try {
+      // 1) drugsfda: authoritative application holder
+      let recs = [];
+      for (const field of ['products.active_ingredients.name', 'products.brand_name']) {
+        const d = await getJson(`https://api.fda.gov/drug/drugsfda.json?search=${field}:${q}&limit=10`);
+        if (d && Array.isArray(d.results) && d.results.length) {
+          recs = d.results;
+          break;
+        }
+      }
+      const scoreRec = (r) => {
+        let s = 0;
+        const p = (r.products || [])[0] || {};
+        if (/^(NDA|BLA)/i.test(r.application_number || '')) s += 4;
+        if ((p.active_ingredients || []).length === 1) s += 3;
+        if ((p.active_ingredients || []).some((a) => String(a.name || '').toLowerCase().includes(termLc))) s += 3;
+        if (/prescription/i.test(p.marketing_status || '')) s += 1;
+        return s;
+      };
+      const rec = recs.slice().sort((a, b) => scoreRec(b) - scoreRec(a))[0] || null;
+      const sponsorName = rec ? rec.sponsor_name || '' : '';
+      const applicationNumber = rec ? rec.application_number || '' : '';
+      const recBrand = rec && rec.products && rec.products[0] ? rec.products[0].brand_name || '' : '';
+
+      // 2) label text
+      let labels = [];
+      if (applicationNumber) {
+        const d = await getJson(`https://api.fda.gov/drug/label.json?search=openfda.application_number:%22${encodeURIComponent(applicationNumber)}%22&limit=5`);
+        if (d && Array.isArray(d.results)) labels = d.results;
+      }
+      if (labels.length === 0) {
+        for (const field of ['generic_name', 'brand_name']) {
+          const d = await getJson(`https://api.fda.gov/drug/label.json?search=openfda.${field}:${q}&limit=10`);
+          if (d && Array.isArray(d.results) && d.results.length) {
+            labels = d.results;
+            break;
+          }
+        }
+      }
+      if (labels.length === 0) {
+        log(`openFDA 查無「${term}」美國仿單（可能尚未在美國上市），原廠與劑量將標註查無資料`, 'warn');
+        return null;
+      }
+      const scoreLabel = (r) => {
+        const o = r.openfda || {};
+        let s = 0;
+        if ((o.generic_name || []).length === 1) s += 3;
+        if (r.clinical_studies) s += 3;
+        if ((o.application_number || []).some((n) => /^(NDA|BLA)/i.test(n))) s += 2;
+        if ((o.generic_name || []).some((g) => String(g).toLowerCase().includes(termLc))) s += 2;
+        if (r.boxed_warning) s += 1;
+        return s;
+      };
+      const r = labels.slice().sort((a, b) => scoreLabel(b) - scoreLabel(a))[0];
       const o = r.openfda || {};
+
+      const mfr0 = (o.manufacturer_name || [])[0] || '';
+      const sponsorTok = (sponsorName.split(/[\s,.]+/)[0] || '').toUpperCase();
+      const manufacturer = sponsorName
+        ? mfr0 && sponsorTok.length >= 3 && mfr0.toUpperCase().includes(sponsorTok)
+          ? mfr0
+          : sponsorName
+        : mfr0;
+
+      const full = {
+        fullIndications: flat(r.indications_and_usage),
+        fullDosage: flat(r.dosage_and_administration),
+        fullBoxedWarning: flat(r.boxed_warning),
+        fullContraindications: flat(r.contraindications),
+        fullAdverseReactions: flat(r.adverse_reactions),
+        fullClinicalStudies: flat(r.clinical_studies)
+      };
+      const brandName = (o.brand_name || [])[0] || recBrand || '';
+      const genericName = (o.generic_name || [])[0] || term;
+      const fullText = [
+        `Application holder (sponsor_name): ${sponsorName}`,
+        `Labeler (manufacturer_name): ${mfr0}`,
+        `Brand: ${brandName}`,
+        `Generic: ${genericName}`,
+        `Application number: ${applicationNumber || (o.application_number || [])[0] || ''}`,
+        `Route: ${(o.route || []).join(', ')}`,
+        `INDICATIONS AND USAGE: ${full.fullIndications}`,
+        `DOSAGE AND ADMINISTRATION: ${full.fullDosage}`,
+        `BOXED WARNING: ${full.fullBoxedWarning}`,
+        `CONTRAINDICATIONS: ${full.fullContraindications}`,
+        `ADVERSE REACTIONS: ${full.fullAdverseReactions}`,
+        `CLINICAL STUDIES: ${full.fullClinicalStudies}`
+      ].join('\n');
+
       const label = {
-        brandName: (o.brand_name || [])[0] || '',
-        genericName: (o.generic_name || [])[0] || term,
-        manufacturer: (o.manufacturer_name || [])[0] || '',
+        brandName,
+        genericName,
+        manufacturer,
+        sponsorName,
+        applicationNumber: applicationNumber || (o.application_number || [])[0] || '',
         route: (o.route || []).join(', '),
-        indications: clean(r.indications_and_usage, 750),
-        dosage: clean(r.dosage_and_administration, 950),
-        boxedWarning: clean(r.boxed_warning, 450),
-        contraindications: clean(r.contraindications, 400),
-        adverseReactions: clean(r.adverse_reactions, 850),
-        clinicalStudies: clean(r.clinical_studies, 1200),
+        indications: full.fullIndications.slice(0, 750),
+        dosage: full.fullDosage.slice(0, 950),
+        boxedWarning: full.fullBoxedWarning.slice(0, 450),
+        contraindications: full.fullContraindications.slice(0, 400),
+        adverseReactions: full.fullAdverseReactions.slice(0, 850),
+        clinicalStudies: full.fullClinicalStudies.slice(0, 1200),
+        ...full,
+        fullText,
         url: `https://dailymed.nlm.nih.gov/dailymed/search.cfm?query=${encodeURIComponent(term)}`
       };
-      log(`openFDA 官方仿單命中：${label.brandName}（原廠：${label.manufacturer}）`, 'ok');
+      log(`openFDA 官方仿單命中：${label.brandName}（核准持有人：${label.manufacturer}，${label.applicationNumber}）`, 'ok');
       return label;
     } catch (err) {
       log(`openFDA 查詢略過（${err.message}）`, 'warn');
       return null;
+    }
+  }
+
+  /**
+   * Fetch full PubMed abstracts (efetch) so efficacy numbers can be verified against the paper itself
+   */
+  async function fetchPubMedAbstracts(pmids, log = () => {}) {
+    if (!Array.isArray(pmids) || pmids.length === 0) return {};
+    try {
+      const url = `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pubmed&retmode=xml&rettype=abstract&id=${pmids.join(',')}`;
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const xml = await res.text();
+      const doc = new DOMParser().parseFromString(xml, 'text/xml');
+      const out = {};
+      doc.querySelectorAll('PubmedArticle').forEach((a) => {
+        const pmid = a.querySelector('MedlineCitation > PMID');
+        const parts = Array.from(a.querySelectorAll('Abstract AbstractText')).map((n) => {
+          const lab = n.getAttribute('Label');
+          return `${lab ? lab + ': ' : ''}${n.textContent}`;
+        });
+        if (pmid) out[pmid.textContent.trim()] = parts.join(' ').replace(/\s+/g, ' ').trim();
+      });
+      log(`PubMed 摘要全文取得 ${Object.keys(out).length} 篇（供數字逐項驗證）`, 'ok');
+      return out;
+    } catch (err) {
+      log(`PubMed 摘要取得略過（${err.message}）`, 'warn');
+      return {};
     }
   }
 
@@ -261,6 +382,7 @@ window.ResearchTools = (function () {
   return {
     fetchClinicalTrials,
     fetchOpenFdaLabel,
+    fetchPubMedAbstracts,
     fetchPubMedArticles,
     readPdfAsBase64,
     extractPdfText

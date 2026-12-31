@@ -7,20 +7,22 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+TC:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css?v=17" />
+  <link rel="stylesheet" href="css/styles.css?v=18" />
   <!-- PptxGenJS for native client-side .pptx generation -->
   <script defer src="https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js"></script>
   <!-- PDF.js for client-side HTA PDF text extraction (enables free text LLMs like Groq/OpenRouter to read HTA PDFs) -->
   <script defer src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
   <!-- Application modules (classic script order works on both file:// and http://) -->
-  <script defer src="js/demo-data.js?v=17"></script>
-  <script defer src="js/nhi-data-analyzer.js?v=17"></script>
-  <script defer src="js/tw-gov-data-analyzer.js?v=17"></script>
-  <script defer src="js/research-tools.js?v=17"></script>
-  <script defer src="js/agent-engine.js?v=17"></script>
-  <script defer src="js/slide-renderer.js?v=17"></script>
-  <script defer src="js/pptx-exporter.js?v=17"></script>
-  <script defer src="js/app.js?v=17"></script>
+  <script defer src="js/demo-data.js?v=18"></script>
+  <script defer src="js/nhi-data-analyzer.js?v=18"></script>
+  <script defer src="js/tw-gov-data-analyzer.js?v=18"></script>
+  <script defer src="js/research-tools.js?v=18"></script>
+  <script defer src="js/evidence.js?v=18"></script>
+  <script defer src="js/deck-validator.js?v=18"></script>
+  <script defer src="js/agent-engine.js?v=18"></script>
+  <script defer src="js/slide-renderer.js?v=18"></script>
+  <script defer src="js/pptx-exporter.js?v=18"></script>
+  <script defer src="js/app.js?v=18"></script>
 </head>
 <body>
   <div class="app-shell">
@@ -178,6 +180,7 @@
                 <option value="gemini">Google Gemini（支援 Search Grounding）</option>
               </select>
             </div>
+            <p class="field-hint" id="noGroundNotice" style="margin:-2px 0 8px;color:#92400e;">⚠️ 目前為無聯網模式：僅依上傳檔案與 openFDA／ClinicalTrials／PubMed 生成，未查核之台灣與國外 HTA 將標註「未查核」。</p>
             <div class="form-group hidden" id="localUrlGroup">
               <label for="localUrlInput">本機 API 位址（OpenAI 相容）</label>
               <input

@@ -45,7 +45,7 @@ window.PptxExporter = (function () {
 
     // Footer
     slide.addShape('line', { x: 0.45, y: 7.05, w: 12.43, h: 0, line: { color: 'E2E8F0', pt: 1 } });
-    slide.addText(`PharmaHTA AI • ${meta.drugName || ''} • Taiwan Market Access Assessment`, {
+    slide.addText(`PharmaHTA AI • ${meta.drugName || ''} • Taiwan Market Access Assessment${meta.noGroundingBanner && !meta.isDemo ? '（未聯網檢索：僅依上傳檔案與 openFDA／ClinicalTrials／PubMed）' : ''}`, {
       x: 0.45, y: 7.12, w: 10.5, h: 0.28,
       fontFace: FONT, fontSize: 8.5, color: C.muted
     });
@@ -138,6 +138,11 @@ window.PptxExporter = (function () {
       }
 
       if (deck.executiveSummary?.notes) s.addNotes(deck.executiveSummary.notes);
+      if (!meta.isDemo && meta.noGroundingBanner) {
+        s.addText('⚠ 本簡報未聯網檢索，僅依上傳檔案與 openFDA／ClinicalTrials.gov／PubMed 結果製作；「未查核」「查無資料」「模型假設」皆為刻意標示。', {
+          x: 0.65, y: 7.06, w: 12.0, h: 0.3, fontFace: FONT, fontSize: 9, color: 'FDE68A'
+        });
+      }
     }
 
     // ==================== SLIDE 2: MARKET & HTA OVERVIEW ====================
@@ -167,6 +172,13 @@ window.PptxExporter = (function () {
         );
         topY = 2.06;
         cardH = 2.35;
+      } else if (!meta.isDemo && meta.noGroundingBanner) {
+        s.addShape('roundRect', { x: 0.45, y: 1.06, w: 12.43, h: 0.34, fill: { color: 'FFFBEB' }, line: { color: 'FDE68A', pt: 1 } });
+        s.addText('⚠ 本簡報未聯網檢索，僅依上傳檔案與 openFDA／ClinicalTrials.gov／PubMed 結果製作；「未查核」「查無資料」「模型假設」皆為刻意標示。', {
+          x: 0.6, y: 1.08, w: 12.1, h: 0.3, fontFace: FONT, fontSize: 8.6, color: '92400E', valign: 'middle'
+        });
+        topY = 1.48;
+        cardH = 2.88;
       }
 
       // Left Card: Disease Burden
@@ -220,6 +232,9 @@ window.PptxExporter = (function () {
       addChrome(s, '02 / PATIENT FUNNEL', '台灣病患漏斗與目標族群推估 (Patient Funnel)', meta, 3);
       const pf = deck.patientFunnel || {};
       const stages = pf.stages || [];
+      if (stages.length === 0) {
+        s.addText('資料不足，無法推估：缺少可驗證的母數（可匯入國健署癌登／就醫人數 CSV）。', { x: 0.6, y: 2.0, w: 7.5, h: 0.6, fontFace: FONT, fontSize: 12, color: C.muted });
+      }
 
       // Native Horizontal Bar Chart (reversed order so stage 1 is at the top)
       if (stages.length > 0) {
@@ -457,6 +472,9 @@ window.PptxExporter = (function () {
       const bench = ms.nhiClaimsBenchmark || null;
       const claims = bench?.yearlyClaims || [];
       const prices = bench?.priceHistory || [];
+      if (fc.length === 0) {
+        s.addText('資料不足，無法推估：缺少可驗證的漏斗、年藥費或滲透率。', { x: 0.6, y: 2.4, w: 7.2, h: 0.6, fontFace: FONT, fontSize: 12, color: C.muted });
+      }
 
       if (fc.length > 0) {
         const chartData = [
@@ -631,7 +649,7 @@ window.PptxExporter = (function () {
           { text: '參考連結', options: { bold: true, color: C.white, fill: { color: C.navy } } }
         ]
       ];
-      (deck.sources || []).slice(0, 10).forEach((src) => {
+      (deck.sources || []).slice(0, deck.evidenceIndex ? 6 : 10).forEach((src) => {
         sRows.push([
           { text: src.type || 'Reference', options: { bold: true, color: C.blue } },
           { text: src.title || '' },
@@ -647,8 +665,21 @@ window.PptxExporter = (function () {
         margin: [4, 6, 4, 6]
       });
 
+      {
+        const rep = deck.validationReport;
+        const ev = deck.evidenceIndex || [];
+        if (rep || ev.length) {
+          const st = (rep && rep.stats) || {};
+          const ex = ((rep && rep.items) || []).slice(0, 3).map((i) => `${i.path}（${i.reason}）`).join('；');
+          s.addText(
+            `證據編號：${ev.map((e) => e.id).join('、') || '（無）'}\n驗證攔截摘要：檢查 ${st.checked || 0} 項，通過 ${st.kept || 0}，替換為「查無資料」${st.replaced || 0}，刪除無來源句子 ${st.removed || 0}${ex ? '\n例：' + ex : ''}`,
+            { x: 0.45, y: 5.45, w: 12.43, h: 0.95, fontFace: FONT, fontSize: 8.4, color: C.slate, fill: { color: 'F1F5F9' }, valign: 'top' }
+          );
+        }
+      }
+
       s.addText(
-        '免責聲明：本簡報由 PharmaHTA AI Agent 整合公開之健保署／CDE HTA 報告、臨床試驗與文獻自動生成；部分市場規模與市佔率為模型推估，正式商業或健保核價決策前請以最新主管機關公告與內部財務模型複核。',
+        '免責聲明：本簡報由 PharmaHTA AI Agent 依官方資料（openFDA、ClinicalTrials.gov、PubMed）與使用者上傳檔案製作；標示「模型假設」者為推估，「未查核」「查無資料」表示沒有可驗證來源。正式商業或健保核價決策前請以最新主管機關公告與內部財務模型複核。',
         { x: 0.45, y: 6.52, w: 12.43, h: 0.42, fontFace: FONT, fontSize: 8.2, color: C.muted }
       );
     }

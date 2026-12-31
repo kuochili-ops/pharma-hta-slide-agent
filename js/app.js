@@ -190,6 +190,8 @@
   function applyProviderUI(provider) {
     const cfg = PROVIDER_CONFIG[provider] || PROVIDER_CONFIG.groq;
     const isLocal = provider === 'local';
+    const nn = document.getElementById('noGroundNotice');
+    if (nn) nn.style.display = provider === 'gemini' ? 'none' : '';
     els.localUrlGroup.classList.toggle('hidden', !isLocal);
     els.apiKeyGroup.classList.toggle('hidden', isLocal);
 
@@ -787,7 +789,7 @@
 
   function handleExportJson() {
     if (!state.currentDeck) return;
-    const blob = new Blob([JSON.stringify(state.currentDeck, null, 2)], { type: 'application/json' });
+    const blob = new Blob([JSON.stringify(state.currentDeck, (k, v) => (k === '_audit' ? undefined : v), 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;

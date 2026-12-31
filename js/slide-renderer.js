@@ -18,6 +18,25 @@ window.SlideRenderer = (function () {
     return num.toLocaleString('en-US');
   }
 
+  function offlineBanner(meta) {
+    return !meta.isDemo && meta.noGroundingBanner
+      ? `<div style="font-size:10px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:5px;padding:4px 8px;margin-bottom:6px;line-height:1.4;">⚠ 本簡報未聯網檢索，僅依上傳檔案與 openFDA／ClinicalTrials.gov／PubMed 結果製作；「未查核」「查無資料」「模型假設」皆為刻意標示，不代表為零或為真。</div>`
+      : '';
+  }
+
+  function buildAuditBlock(deck) {
+    const rep = deck.validationReport;
+    const ev = deck.evidenceIndex || [];
+    if (!rep && ev.length === 0) return '';
+    const st = (rep && rep.stats) || {};
+    const ids = ev.map((e) => esc(e.id)).join('、');
+    const items = ((rep && rep.items) || []).slice(0, 4).map((i) => `${esc(i.path)}（${esc(i.reason)}）`).join('；');
+    return `<div style="font-size:9.5px;color:#334155;background:#f1f5f9;border:1px solid #cbd5e1;border-radius:5px;padding:5px 8px;margin-bottom:5px;line-height:1.45;">
+      <strong>證據編號：</strong>${ids || '（無）'}<br/>
+      <strong>驗證攔截摘要：</strong>檢查 ${st.checked || 0} 項，通過 ${st.kept || 0}，替換為「查無資料」${st.replaced || 0}，刪除無來源句子 ${st.removed || 0}${items ? `<br/>例：${items}` : ''}
+    </div>`;
+  }
+
   function buildHeader(kicker, title, tag) {
     return `
       <div class="sl-header">
@@ -42,7 +61,7 @@ window.SlideRenderer = (function () {
    */
   function buildMarketChartSvg(forecast) {
     const items = Array.isArray(forecast) ? forecast : [];
-    if (items.length === 0) return '<div style="font-size:12px;color:#64748b;">無預測數據</div>';
+    if (items.length === 0) return '<div style="font-size:12px;color:#64748b;">資料不足，無法推估（缺少可驗證的漏斗、年藥費或滲透率）</div>';
 
     const maxRev = Math.max(...items.map((d) => Number(d.totalRevenue) || 0), 1);
     const niceMax = Math.ceil((maxRev * 1.18) / 5) * 5 || 10;
@@ -131,6 +150,7 @@ window.SlideRenderer = (function () {
                   }
                 </div>
                 <h1>${esc(meta.drugName || '目標藥品市場評估')}</h1>
+                ${offlineBanner(meta)}
                 <p class="sl-cover-sub">
                   <strong>適應症：</strong>${esc(meta.indication || '')}<br/>
                   <strong>作用機轉：</strong>${esc(meta.moa || '')} ｜ <strong>原廠：</strong>${esc(meta.company || '')}
@@ -172,6 +192,7 @@ window.SlideRenderer = (function () {
           return `
             ${buildHeader('01 / MARKET & HTA OVERVIEW', isAnalog ? '台灣市場概況與標竿類似品 (Analog) HTA 推論依據' : '台灣市場概況與健保署／CDE HTA 評估重點', meta.drugName)}
             <div class="sl-body" style="${isAnalog ? 'gap:8px;' : ''}">
+              ${offlineBanner(meta)}
               ${
                 isAnalog
                   ? `<div class="sl-card" style="background:#fffbeb;border-color:#fde68a;padding:8px 12px;">
@@ -239,6 +260,7 @@ window.SlideRenderer = (function () {
               <div class="sl-grid-65-35">
                 <div class="sl-card">
                   <h3><span class="sl-pill">量化漏斗</span> 各層級病患數與轉換率</h3>
+                  ${stages.length === 0 ? '<div style="font-size:12px;color:#64748b;padding:10px 0;">資料不足，無法推估：缺少可驗證的母數（可匯入國健署癌登／就醫人數 CSV）。</div>' : ''}
                   <div class="funnel-rows">
                     ${stages
                       .map((s, i) => {
@@ -596,7 +618,7 @@ window.SlideRenderer = (function () {
                   </thead>
                   <tbody>
                     ${srcs
-                      .slice(0, 10)
+                      .slice(0, deck.evidenceIndex ? 6 : 10)
                       .map(
                         (s) => `
                       <tr>
@@ -614,7 +636,7 @@ window.SlideRenderer = (function () {
                 </table>
               </div>
               <div style="font-size:10px;color:#64748b;">
-                免責聲明：本簡報由 AI Agent 整合公開之健保署／CDE HTA 報告、臨床試驗與文獻自動生成；部分市場規模與市佔率為模型推估，正式商業或健保核價決策前請以最新主管機關公告與內部財務模型複核。
+                ${buildAuditBlock(deck)}免責聲明：本簡報由 AI Agent 依官方資料（openFDA、ClinicalTrials.gov、PubMed）與使用者上傳檔案製作；標示「模型假設」者為推估，「未查核」「查無資料」表示沒有可驗證來源。正式商業或健保核價決策前請以最新主管機關公告與內部財務模型複核。
               </div>
             </div>
             ${buildFooter(meta, 9, total)}`;

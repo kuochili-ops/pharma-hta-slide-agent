@@ -1,0 +1,219 @@
+﻿<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8" />
+<title>PharmaHTA AI v18 regression tests</title>
+<script src="../js/demo-data.js"></script>
+<script src="../js/nhi-data-analyzer.js"></script>
+<script src="../js/tw-gov-data-analyzer.js"></script>
+<script src="../js/research-tools.js"></script>
+<script src="../js/evidence.js"></script>
+<script src="../js/deck-validator.js"></script>
+<script src="../js/agent-engine.js"></script>
+<script src="../js/slide-renderer.js"></script>
+</head>
+<body>
+<pre id="out">running…</pre>
+<script>
+(async function () {
+  const results = [];
+  const realFetch = window.fetch.bind(window);
+  function T(name, ok, detail) { results.push({ name, ok: !!ok, detail: detail || '' }); }
+  const DV = window.DeckValidator;
+
+  // ---------- fixtures ----------
+  const FDA_TEXT = 'Application holder (sponsor_name): AURINIA\nBrand: LUPKYNIS\nGeneric: voclosporin\n' +
+    'DOSAGE AND ADMINISTRATION: The recommended starting dose is 23.7 mg (three 7.9 mg capsules) twice daily.\n' +
+    'CLINICAL STUDIES: In AURORA 1, complete renal response at Week 52 was 40.8% (73/179) with LUPKYNIS versus 22.5% (40/178) with placebo.\n' +
+    'BOXED WARNING: Malignancies and serious infections.';
+  const COMP_TEXT = 'Application holder (sponsor_name): HUMAN GENOME SCIENCES INC.\nBrand: BENLYSTA\nCLINICAL STUDIES: In BLISS-LN, complete renal response was 30% versus 20%.';
+  function evidence(extra) {
+    return [
+      { id: 'FDA-1', type: 'FDA label (openFDA)', drugScope: 'target', title: 'FDA', url: 'https://dailymed.nlm.nih.gov', text: FDA_TEXT },
+      { id: 'FDA-2', type: 'FDA label (openFDA)', drugScope: 'comp-1', title: 'FDA comp', url: '', text: COMP_TEXT },
+      { id: 'PDF-1', type: 'Uploaded PDF', drugScope: 'all', title: 'pdf', url: '', text: 'The ICER was NT$ 100 per QALY according to the CDE report.' }
+    ].concat(extra || []);
+  }
+  function baseCtx(over) {
+    return Object.assign({
+      drugName: 'Voclosporin', indication: '', analogDrug: '', provider: 'local',
+      openFdaLabel: { manufacturer: 'Aurinia Pharma U.S., Inc.', brandName: 'LUPKYNIS', genericName: 'voclosporin', indications: 'x', url: '' },
+      competitorLabels: { 'comp-1': { manufacturer: 'HUMAN GENOME SCIENCES INC.', brandName: 'BENLYSTA' } },
+      competitorNames: { 'comp-1': 'Belimumab' }, competitorNhi: {},
+      trials: [], publications: [], processedPdfs: [], twGovData: null, nhiTarget: null, nhiAnalog: null, userMessages: [],
+      nhiCsvUploaded: false, hasNhiCsvMatch: false, tfdaCsvUploaded: false, hasTfdaCsvMatch: false, patentCsvUploaded: false, hasPatentCsvMatch: false,
+      hasUploadedPdf: false, actuallyGrounded: false
+    }, over || {});
+  }
+  const rawOK = () => ({
+    meta: { company: { value: 'Pfizer', sourceId: 'FDA-1', quote: 'AURINIA' } },
+    executiveSummary: { takeaways: ['AURORA 1 完全腎臟反應 40.8% 對 22.5% [FDA-1]。', '完全腎臟反應提升 99.9% [FDA-1]。'], notes: '' },
+    patientFunnel: {
+      baseInput: { mode: 'rate_per_100k', label: '年度新診斷', value: 1.5, isAssumption: true },
+      steps: [{ stage: '符合條件', ratePct: 15, isAssumption: true }, { stage: '適合使用', ratePct: 40, isAssumption: true }]
+    },
+    marketSizing: {
+      annualCostInput: { valueNtd10k: 150, isAssumption: true },
+      yearlyInputs: [{ year: 'Year 1', penetrationPct: 50, nhiSharePct: 80 }, { year: 'Year 2', penetrationPct: 75, nhiSharePct: 80 }, { year: 'Year 3', penetrationPct: 100, nhiSharePct: 80 }]
+    },
+    competitorLandscape: {
+      competitors: [
+        { drug: 'Voclosporin', isTarget: true,
+          efficacy: [
+            { metric: 'CRR', value: '40.8%', comparator: '22.5%', trial: 'AURORA 1', sourceId: 'FDA-1', quote: '40.8% (73/179) with LUPKYNIS versus 22.5% (40/178)' },
+            { metric: 'OS HR', value: '0.72', comparator: null, trial: 'ALPINE', sourceId: 'FDA-1', quote: 'HR 0.72' },
+            { metric: 'CRR', value: '99%', isAssumption: true }
+          ], safety: { value: '惡性腫瘤與嚴重感染', sourceId: 'FDA-1', quote: 'Malignancies and serious infections' } },
+        { drug: 'Belimumab', isTarget: false, company: { value: 'Eli Lilly', sourceId: 'FDA-2', quote: 'HUMAN GENOME' },
+          efficacy: [
+            { metric: 'CRR', value: '40.8%', comparator: null, trial: 'AURORA 1', sourceId: 'FDA-1', quote: '40.8% (73/179)' },
+            { metric: 'CRR', value: '30%', comparator: '20%', trial: 'BLISS-LN', sourceId: 'FDA-2', quote: '30% versus 20%' }
+          ] }
+      ], strategicInsight: ''
+    },
+    treatmentAlgorithm: { columns: [{ line: '1L', title: 'x', regimens: [{ name: 'Voclosporin 23.7 mg BID', detail: '', isTarget: true }, { name: 'Voclosporin 50 mg BID', detail: '', isTarget: true }] }] }
+  });
+
+  // ---------- U1 / U10 / U11 ----------
+  const deck = DV.compose(rawOK(), evidence(), baseCtx());
+  const tk = deck.executiveSummary.takeaways.join('|');
+  T('U1a 真實來源且數字在原文中的句子被保留', /40\.8%/.test(tk), tk);
+  T('U10 標了 [FDA-1] 但數字不在該證據原文的句子被刪除', !/99\.9/.test(tk), tk);
+  const eff0 = deck.competitorLandscape.competitors[0].efficacy;
+  T('U1b 療效 value/quote 逐項驗證：正確者保留 40.8% vs 22.5% (AURORA 1)', /40\.8% vs 22\.5%（AURORA 1）/.test(eff0), eff0 + JSON.stringify(deck.validationReport.items.filter((i) => /competitors\[0\]/.test(i.path))));
+  T('U11 試驗縮寫 ALPINE 不在目標藥證據中 → 刪除', !/ALPINE|0\.72/.test(eff0), eff0);
+  // ---------- U8 (#2) ----------
+  T('U8a 療效標 isAssumption 且無來源 → 剔除（不得用假設繞過驗證）', !/99%/.test(eff0), eff0);
+  T('U8b 原廠一律以 openFDA 核准持有人為準（模型寫 Pfizer 無效）', deck.meta.company === 'Aurinia Pharma U.S., Inc.' && !/Pfizer/.test(JSON.stringify(deck)), deck.meta.company);
+  // ---------- U9 (#3) ----------
+  const comp = deck.competitorLandscape.competitors[1];
+  T('U9a 競品不得套用目標藥證據（AURORA 1 的 40.8% 被擋）', !/40\.8%/.test(comp.efficacy) && /30% vs 20%（BLISS-LN）/.test(comp.efficacy), comp.efficacy);
+  T('U9b 競品原廠取自該競品自己的仿單（不是模型寫的 Eli Lilly）', comp.company === 'HUMAN GENOME SCIENCES INC.', comp.company);
+  // ---------- target regimen name numbers ----------
+  const regs = deck.treatmentAlgorithm.columns[0].regimens.map((r) => r.name).join('|');
+  T('劑量 50 mg 不在仿單 → 方案被剔除；23.7 mg 保留', /23\.7 mg/.test(regs) && !/50 mg/.test(regs), regs);
+  // ---------- U4 math ----------
+  const st = deck.patientFunnel.stages.map((s) => s.count);
+  T('U4a 漏斗：1.5/10萬 × 2,340 萬 = 351；×15% = 53；×40% = 21', st[0] === 351 && st[1] === 53 && st[2] === 21, JSON.stringify(st));
+  const fcs = deck.marketSizing.forecast;
+  T('U4b 每年人數 = 漏斗最終層 × 滲透率（11/16/21），且 Year 3 不超過漏斗', fcs.length === 3 && fcs[0].patients === 11 && fcs[1].patients === 16 && fcs[2].patients === 21, JSON.stringify(fcs.map((f) => f.patients)));
+  const exactSum = ((351 * 0.15 * 0.4) * (0.5 + 0.75 + 1.0) * 150) / 10000;
+  const kpi5 = deck.executiveSummary.kpis.find((k) => k.label === '5 年預估市場規模');
+  T('U4c 第 1 頁 5 年金額 = 第 7 頁完整精度加總（四捨五入只在顯示）', kpi5 && kpi5.value === `NT$ ${exactSum.toFixed(2)} 億`, kpi5 && kpi5.value + ' vs ' + exactSum.toFixed(2));
+  T('U4d 無健保 CSV → 健保占比強制 0%，且標示模型假設', fcs.every((f) => f.nhiRevenue === 0) && /模型假設/.test(deck.marketSizing.assumptions.join('')), deck.marketSizing.assumptions.join(' / '));
+  // ---------- U6 patients exceed funnel ----------
+  const raw6 = rawOK();
+  raw6.marketSizing.yearlyInputs = [{ year: 'Year 3', patients: 30, nhiSharePct: 0 }];
+  const deck6 = DV.compose(raw6, evidence(), baseCtx());
+  T('U6 人數 30 超過漏斗最終層 21 → 被攔截限縮並記錄', deck6.marketSizing.forecast[0].patients === 21 && deck6.validationReport.items.some((i) => i.reason === 'patients_exceed_funnel'), JSON.stringify(deck6.marketSizing.forecast));
+  // ---------- #8 sub-population ----------
+  const raw12 = rawOK();
+  raw12.patientFunnel.baseInput = { mode: 'rate_per_100k', value: 8.11, isAssumption: true, isSubpopulation: true };
+  const deck12 = DV.compose(raw12, evidence(), baseCtx());
+  T('#8 年齡限定比率沒有 populationBase 時，不得直接乘全國人口', deck12.patientFunnel.stages.length === 0 && deck12.validationReport.items.some((i) => i.reason === 'subpopulation_without_population_base'));
+  raw12.patientFunnel.baseInput.populationBase = { count: 18000000, year: 2011 };
+  const deck12b = DV.compose(raw12, evidence(), baseCtx());
+  T('#8 提供 populationBase 後以該人口基礎計算（8.11/10萬 × 1,800 萬 = 1,460）', deck12b.patientFunnel.stages[0] && deck12b.patientFunnel.stages[0].count === 1460, JSON.stringify(deck12b.patientFunnel.stages[0]));
+  // ---------- U7 four-domain switches ----------
+  const raw7 = rawOK();
+  raw7.executiveSummary.takeaways = [
+    'CDE 評估報告指出 ICER 為 NT$ 100 per QALY [PDF-1]。',
+    'TFDA 已於 2022 年 11 月核准上市。',
+    '專利連結登載 LOE 2028 年到期。',
+    '本藥已納入健保給付，支付價 NT$ 1,200。'
+  ];
+  const deck7 = DV.compose(raw7, evidence(), baseCtx({ hasUploadedPdf: true }));
+  const t7 = deck7.executiveSummary.takeaways.join('|');
+  T('U7a 上傳 PDF 只解禁 CDE／ICER 詞（句子保留）', /ICER/.test(t7), t7);
+  T('U7b PDF 不得解禁 TFDA 核准、專利連結／LOE、健保給付詞', !/TFDA 已於/.test(t7) && !/LOE 2028/.test(t7) && !/納入健保/.test(t7), t7);
+  const deck7b = DV.compose(raw7, evidence(), baseCtx({ hasUploadedPdf: false }));
+  T('U7c 沒有 PDF 時 ICER 詞也被擋', !/ICER/.test(deck7b.executiveSummary.takeaways.join('|')));
+  // ---------- extra edge cases ----------
+  const rawE = rawOK();
+  rawE.meta.moa = { value: 'mTOR inhibitor', sourceId: 'FDA-1', quote: 'Malignancies' };
+  rawE.executiveSummary.takeaways = ['NICE 建議給付此藥用於狼瘡腎炎。', 'CADTH 建議納入給付。', '本藥為鈣調神經磷酸酶抑制劑，完全腎臟反應 40.8% [FDA-1]。'];
+  rawE.treatmentAlgorithm.columns[0].note = 'mTOR 路徑相關';
+  const deckE = DV.compose(rawE, evidence(), baseCtx());
+  const tkE = deckE.executiveSummary.takeaways.join('|');
+  T('E1 moa 的 mTOR（證據中沒有）被擋', !/mTOR/.test(deckE.meta.moa) && !/mTOR/.test(JSON.stringify(deckE.treatmentAlgorithm)), deckE.meta.moa);
+  T('E2 沒有官方 HTA 文件時，NICE／CADTH 結論句被擋，其餘句子保留', !/NICE|CADTH/.test(tkE) && /40\.8%/.test(tkE), tkE);
+
+  const rawF = rawOK();
+  rawF.executiveSummary.takeaways = ['99.5% 的病人達到緩解 [FDA-1]。', '40.8% 的病人達到完全腎臟反應 [FDA-1]。'];
+  const tkF = DV.compose(rawF, evidence(), baseCtx()).executiveSummary.takeaways.join('|');
+  T('E3 句首的小數（99.5% …）不得被當成條列編號而略過驗證', !/99\.5/.test(tkF) && /40\.8%/.test(tkF), tkF);
+
+  // ---------- deterministic Taiwan fields ----------
+  T('台灣健保／TFDA／專利欄位由程式填「未查核」', /未查核/.test(deck.competitorLandscape.competitors[0].nhiStatus) && /未查核/.test(deck.competitorLandscape.tfdaLicenseSummary) && /未查核/.test(deck.strategyAndRisks.patentLinkageLoe) && deck.marketSizing.nhiClaimsBenchmark === null);
+  T('國外 HTA 無官方文件時顯示「未查核」', deck.marketAndHta.intlHta.some((r) => /國外 HTA/.test(r.agency) && r.decision === '未查核'));
+
+  // ---------- U5 CSV strict matching ----------
+  const mkFile = (txt, name) => new File([txt], name, { type: 'text/csv' });
+  const priceCsv = '藥品代號,藥品英文名稱,藥品中文名稱,成分,規格量,支付價,有效起日,有效迄日\nA1,Samsca,樂福,Tolvaptan,15,300,1100101,9991231\nA2,Deltasone,德他松,Prednisolone,5,2,1100101,9991231\n';
+  const n1 = await window.NhiDataAnalyzer.analyzeFiles([mkFile(priceCsv, 'p.csv')], 'Tolvaptan', () => {});
+  T('U5a 成分欄完整比對命中 Tolvaptan', n1 && n1.matchedCount > 0 && n1.priceHistory.length === 1, JSON.stringify(n1 && n1.priceHistory));
+  const n2 = await window.NhiDataAnalyzer.analyzeFiles([mkFile(priceCsv, 'p.csv')], 'olon', () => {});
+  T('U5b 子字串 olon 不得誤配 Prednisolone；0 筆時回傳明確 checked:true', n2 && n2.checked === true && n2.matchedCount === 0, JSON.stringify(n2 && { c: n2.checked, m: n2.matchedCount }));
+
+  // ---------- U3 revise: only USER evidence ----------
+  const deckR = DV.compose(rawOK(), evidence(), baseCtx());
+  window.fetch = async (url, opts) => {
+    const patch = {
+      changeSummary: '更新藥費並補充摘要',
+      updatedSlideIndex: 6,
+      patch: {
+        executiveSummary: { takeaways: ['使用者提供年藥費 40 萬元 [USER-1]。', '健保支付價 NT$ 1,200 已同意給付 [FDA-1]。', 'AI 顧問推估 999 人 [USER-1]。'] },
+        inputs: { marketSizing: { annualCostInput: { valueNtd10k: 40, isAssumption: false } } }
+      }
+    };
+    return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(patch) } }] }), { status: 200 });
+  };
+  const rv = await window.AgentEngine.reviseDeck({
+    deck: deckR, currentSlideIndex: 0, provider: 'local', apiKey: '', model: 'x',
+    chatHistory: [{ role: 'user', content: '藥價改成 40 萬元' }, { role: 'assistant', content: '好的，我認為有 999 人' }]
+  });
+  const rt = rv.revisedDeck.executiveSummary.takeaways.join('|');
+  T('U3a 使用者本人提供的數字（40 萬）可通過驗證', /40 萬元 \[USER-1\]/.test(rt), rt);
+  T('U3b 編造的健保支付價／同意給付被護欄移除', !/1,200|同意給付/.test(rt), rt);
+  T('U3c AI 顧問自己說的 999 不是證據，被移除', !/999/.test(rt), rt);
+  const fc0 = rv.revisedDeck.marketSizing.forecast[0];
+  T('U3d 年藥費改為使用者提供的 40 萬並由程式重算，標示非模型假設', rv.revisedDeck.marketSizing.costIsAssumption === false && fc0.totalRevenue === Number(((351 * 0.15 * 0.4 * 0.5 * 40) / 10000).toFixed(2)), JSON.stringify(fc0));
+  const kpi5r = rv.revisedDeck.executiveSummary.kpis.find((k) => k.label === '5 年預估市場規模');
+  const exactSumR = ((351 * 0.15 * 0.4) * (0.5 + 0.75 + 1.0) * 40) / 10000;
+  T('U3e 修訂後第 1 頁 KPI 隨第 7 頁重算同步', kpi5r && kpi5r.value === `NT$ ${exactSumR.toFixed(2)} 億`, kpi5r && kpi5r.value);
+
+  // ---------- U2 gemini 429 -> search silently disabled ----------
+  window.fetch = async (url, opts) => {
+    url = String(url);
+    if (url.includes('generativelanguage')) {
+      const body = JSON.parse(opts.body);
+      if (body.tools) return new Response(JSON.stringify({ error: { message: 'quota exceeded' } }), { status: 429 });
+      return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{}' }] } }] }), { status: 200 });
+    }
+    if (url.includes('api.fda.gov')) return new Response(JSON.stringify({ error: { code: 'NOT_FOUND' } }), { status: 404 });
+    if (url.includes('clinicaltrials.gov')) return new Response(JSON.stringify({ studies: [] }), { status: 200 });
+    if (url.includes('esearch')) return new Response(JSON.stringify({ esearchresult: { idlist: [] } }), { status: 200 });
+    return new Response('{}', { status: 200 });
+  };
+  const logs = [];
+  const d2 = await window.AgentEngine.run({ drugName: 'Testdrug', indication: '', provider: 'gemini', apiKey: 'k', model: 'gemini-2.5-flash', onLog: (m) => logs.push(m) });
+  T('U2 Gemini 搜尋被 429 關閉後，不再視為已聯網（banner 旗標開啟）', d2.meta.actuallyGrounded === false && d2.meta.noGroundingBanner === true, JSON.stringify({ g: d2.meta.actuallyGrounded }));
+  T('U2b 什麼都查不到時，簡報呈現「資料不足／查無資料」而非編造', d2.executiveSummary.kpis.some((k) => k.value === '資料不足') && d2.meta.company === '查無資料', JSON.stringify(d2.executiveSummary.kpis.map((k) => k.value)));
+  T('U2c 日誌有降級警告', logs.some((m) => /Grounding 未能啟用|未聯網/.test(m)));
+  // banner renders
+  const slides = window.SlideRenderer.getSlides(d2);
+  T('渲染：第 1 頁顯示「未聯網檢索」橫幅，第 9 頁有驗證攔截摘要', /未聯網檢索/.test(slides[0].render()) && /驗證攔截摘要/.test(slides[8].render()));
+  window.fetch = realFetch;
+
+  // ---------- demo deck still renders ----------
+  let demoOk = true;
+  try { const ds = window.SlideRenderer.getSlides(window.DEMO_DECK_DATA); ds.forEach((s) => s.render()); } catch (e) { demoOk = false; }
+  T('#10 範例簡報（Osimertinib）仍可正常渲染 9 頁', demoOk);
+
+  const pass = results.filter((r) => r.ok).length;
+  document.getElementById('out').textContent = 'V18_RESULT ' + JSON.stringify({ pass, total: results.length, results });
+})().catch((e) => { document.getElementById('out').textContent = 'V18_RESULT ' + JSON.stringify({ fatal: String(e && e.stack || e) }); });
+</script>
+</body>
+</html>
+

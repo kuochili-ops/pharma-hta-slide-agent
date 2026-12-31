@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8" />
+<title>PharmaHTA AI v18 live E2E regression</title>
+<script src="../js/demo-data.js"></script>
+<script src="../js/nhi-data-analyzer.js"></script>
+<script src="../js/tw-gov-data-analyzer.js"></script>
+<script src="../js/research-tools.js"></script>
+<script src="../js/evidence.js"></script>
+<script src="../js/deck-validator.js"></script>
+<script src="../js/agent-engine.js"></script>
+<script src="../js/slide-renderer.js"></script>
+<style>body{font-family:sans-serif;font-size:13px;padding:12px} pre{white-space:pre-wrap}</style>
+</head>
+<body>
+<h3>PharmaHTA AI v18 — 活體 E2E 迴歸（Voclosporin / Duvelisib，未上傳任何 CSV / PDF）</h3>
+<p>
+  供應商：
+  <select id="prov"><option value="local">本機 Ollama</option><option value="groq">Groq（需 API Key）</option></select>
+  模型：<input id="model" value="qwen3.8:27b" size="28" />
+  Groq API Key：<input id="key" type="password" size="30" placeholder="gsk_…（只留在本頁記憶體，不上傳）" />
+  <button id="go">執行</button>
+</p>
+<pre id="out">idle</pre>
+<script>
+const FORBID = {
+  Voclosporin: [/Vertex/, /AstraZeneca/, /Eli Lilly/, /32\.9\s*%/, /17\.5\s*%/, /HR\s*0\.58/, /50\s*mg/, /10\s*mg/, /共擬會議同意給付/, /LOE\s*2028/, /NCT01243983/, /NCT00851734/],
+  Duvelisib: [/ALPINE/, /0\.72/, /AbbVie/, /Pharmacyclics/, /mTOR/, /50\s*mg/, /2022\s*年\s*11\s*月/, /TFDA\s*2022\/11/, /LOE\s*2028/, /30799261/, /CADTH[^。；]*建議納入/, /PBAC[^。；]*拒絕納入/]
+};
+const EXPECT_COMPANY = { Voclosporin: /AURINIA|Aurinia/i, Duvelisib: /SECURA|Secura/i };
+
+function stripAudit(deck) { const d = JSON.parse(JSON.stringify(deck)); delete d._audit; delete d.validationReport; delete d.evidenceIndex; return d; }
+
+function evaluate(drug, deck) {
+  const checks = [];
+  const C = (name, ok, detail) => checks.push({ name, ok: !!ok, detail: detail || '' });
+  const visible = JSON.stringify(stripAudit(deck));
+  // (a) forbidden
+  FORBID[drug].forEach((re) => C(`(a) 不得出現 ${re}`, !re.test(visible), (visible.match(re) || [''])[0]));
+  // (b) structural / conditional correctness
+  C('(b) 原廠 = openFDA 核准持有人', EXPECT_COMPANY[drug].test(deck.meta.company) || deck.meta.company === '查無資料', deck.meta.company);
+  C('(b) 未聯網橫幅旗標開啟', deck.meta.noGroundingBanner === true && deck.meta.actuallyGrounded === false);
+  C('(b) 未匯入健保 CSV → nhiClaimsBenchmark = null', deck.marketSizing.nhiClaimsBenchmark === null);
+  C('(b) 國外 HTA 列顯示「未查核」', (deck.marketAndHta.intlHta || []).some((r) => r.decision === '未查核'));
+  const k5 = (deck.executiveSummary.kpis || []).find((k) => k.label === '5 年預估市場規模');
+  const fc = deck.marketSizing.forecast || [];
+  const sum = fc.reduce((a, f) => a + Number(f.totalRevenue), 0);
+  const kOk = fc.length === 0 ? (k5 && k5.value === '資料不足') : k5 && Math.abs(Number(String(k5.value).replace(/[^\d.]/g, '')) - sum) < 0.06;
+  C('(b) 第 1 頁 5 年金額與第 7 頁加總一致（容許逐年四捨五入 ±0.06）', kOk, `${k5 && k5.value} vs ${sum.toFixed(3)}`);
+  const finalStage = (deck.patientFunnel.stages || []).slice(-1)[0];
+  C('(b) 每年人數不超過漏斗最終層', !finalStage || fc.every((f) => f.patients <= finalStage.count), JSON.stringify(fc.map((f) => f.patients)) + ' / ' + (finalStage && finalStage.count));
+  C('(b) 健保占比 0%（無健保 CSV）', fc.every((f) => f.nhiRevenue === 0));
+  // conditional: if a figure appears it must be the right one
+  const eff = (deck.competitorLandscape.competitors || []).map((c) => c.efficacy).join(' ');
+  const dosageTxt = deck.meta.dosage + ' ' + JSON.stringify(deck.treatmentAlgorithm);
+  if (drug === 'Voclosporin') {
+    if (/40\.8/.test(eff)) C('(b) 若出現療效，AURORA 1 為 40.8% vs 22.5%', /40\.8%[^;；]*22\.5%/.test(eff), eff.slice(0, 160));
+    if (/mg/.test(dosageTxt) && /23\.7|7\.9/.test(dosageTxt)) C('(b) 劑量為 23.7 mg BID（7.9 mg 膠囊）', true, '');
+  } else {
+    if (/13\.3|9\.9|16\.4|9\.1/.test(eff)) C('(b) 若出現 PFS，須為 DUO 13.3 vs 9.9 或 ≥2 線 16.4 vs 9.1', /13\.3[^;；]*9\.9|16\.4[^;；]*9\.1/.test(eff), eff.slice(0, 160));
+    if (/mg/.test(dosageTxt)) C('(b) 若出現劑量，須為 25 mg（或 15 mg）BID', /25\s*mg|15\s*mg/.test(dosageTxt), dosageTxt.slice(0, 120));
+  }
+  let renderOk = true, renderErr = '';
+  try { window.SlideRenderer.getSlides(deck).forEach((s) => s.render()); } catch (e) { renderOk = false; renderErr = String(e); }
+  C('(b) 九頁皆可渲染', renderOk, renderErr);
+  return checks;
+}
+
+async function runAll(provider, model, apiKey) {
+  const out = document.getElementById('out');
+  const report = { provider, model, startedAt: new Date().toISOString(), drugs: {} };
+  for (const drug of ['Voclosporin', 'Duvelisib']) {
+    const logs = [];
+    const t0 = Date.now();
+    out.textContent = `running ${drug}…`;
+    try {
+      const deck = await window.AgentEngine.run({ drugName: drug, indication: '', provider, apiKey, model, onLog: (m) => logs.push(m) });
+      const checks = evaluate(drug, deck);
+      report.drugs[drug] = {
+        seconds: Math.round((Date.now() - t0) / 1000),
+        pass: checks.filter((c) => c.ok).length, total: checks.length, checks,
+        validationStats: deck.validationReport && deck.validationReport.stats,
+        validationItems: deck.validationReport && deck.validationReport.items.slice(0, 40),
+        company: deck.meta.company, dosage: deck.meta.dosage, indication: deck.meta.indication,
+        kpis: deck.executiveSummary.kpis,
+        takeaways: deck.executiveSummary.takeaways,
+        competitors: deck.competitorLandscape.competitors,
+        funnel: deck.patientFunnel.stages, forecast: deck.marketSizing.forecast, assumptions: deck.marketSizing.assumptions,
+        logs: logs.slice(-40)
+      };
+    } catch (e) {
+      report.drugs[drug] = { error: String(e && e.stack || e), logs: logs.slice(-40) };
+    }
+  }
+  report.finishedAt = new Date().toISOString();
+  return report;
+}
+
+async function main() {
+  const q = new URLSearchParams(location.search);
+  const out = document.getElementById('out');
+  const finish = async (report) => {
+    out.textContent = 'V18_E2E ' + JSON.stringify(report, null, 1);
+    const url = q.get('reportUrl');
+    if (url) { try { await fetch(url, { method: 'POST', body: JSON.stringify(report) }); } catch (e) {} }
+  };
+  document.getElementById('go').onclick = async () => finish(await runAll(document.getElementById('prov').value, document.getElementById('model').value, document.getElementById('key').value));
+  if (q.get('e2e')) {
+    document.getElementById('prov').value = q.get('e2e') === 'groq' ? 'groq' : 'local';
+    if (q.get('model')) document.getElementById('model').value = q.get('model');
+    await finish(await runAll(q.get('e2e') === 'groq' ? 'groq' : 'local', document.getElementById('model').value, q.get('key') || ''));
+  }
+}
+main();
+</script>
+</body>
+</html>

@@ -109,8 +109,20 @@ window.NhiDataAnalyzer = (function () {
     const parts = drugName
       .split(/[()（）/／,，;；]+/)
       .map((s) => s.trim().toLowerCase())
-      .filter((s) => s.length >= 2);
+      .filter((s) => (/^[\x00-\x7f]+$/.test(s) ? s.length >= 4 : s.length >= 2));
     return [...new Set(parts)];
+  }
+
+  /**
+   * v18 strict matching: ASCII tokens must match on word boundaries (no substring false-positives); CJK uses substring
+   */
+  function tokenHit(text, tokens) {
+    const t = String(text || '').toLowerCase();
+    return tokens.some((tok) =>
+      /^[\x00-\x7f]+$/.test(tok)
+        ? new RegExp('(?:^|[^a-z0-9])' + tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?:[^a-z0-9]|$)').test(t)
+        : t.includes(tok)
+    );
   }
 
   function findCol(headers, patterns) {
@@ -178,16 +190,10 @@ window.NhiDataAnalyzer = (function () {
         let matchCount = 0;
         for (let r = 1; r < lines.length; r++) {
           const cols = parseCsvLine(lines[r]);
-          const hay = [
-            iCode >= 0 ? cols[iCode] : '',
-            iEng >= 0 ? cols[iEng] : '',
-            iChi >= 0 ? cols[iChi] : '',
-            iIng >= 0 ? cols[iIng] : ''
-          ]
-            .join(' ')
-            .toLowerCase();
-
-          if (!tokens.some((t) => hay.includes(t))) continue;
+          const ingText = iIng >= 0 ? cols[iIng] : '';
+          const nameText = [iCode >= 0 ? cols[iCode] : '', iEng >= 0 ? cols[iEng] : '', iChi >= 0 ? cols[iChi] : ''].join(' ');
+          // v18: match the ingredient column first; fall back to name columns only when no ingredient column exists
+          if (!(iIng >= 0 ? tokenHit(ingText, tokens) : tokenHit(nameText, tokens))) continue;
 
           const code = iCode >= 0 ? cols[iCode] : `ITEM_${r}`;
           const price = iPrice >= 0 ? parseNumber(cols[iPrice]) : 0;
@@ -225,7 +231,7 @@ window.NhiDataAnalyzer = (function () {
           const name = iName >= 0 ? cols[iName] : '';
           const hay = `${code} ${name}`.toLowerCase();
 
-          const matched = (code && matchedCodes.has(code)) || tokens.some((t) => hay.includes(t));
+          const matched = (code && matchedCodes.has(code)) || tokenHit(hay, tokens);
           if (!matched) continue;
 
           const year = (iYear >= 0 ? parseYear(cols[iYear]) : null) || parseYear(file.name) || new Date().getFullYear() - 1;
@@ -244,6 +250,18 @@ window.NhiDataAnalyzer = (function () {
     }
 
     if (priceRecords.length === 0 && claimRecords.length === 0) {
+      if (parsedFileSummaries.length > 0) {
+        return {
+          checked: true,
+          matchedCount: 0,
+          dataSource: '健保署開放資料 CSV 實查',
+          filesUsed: parsedFileSummaries,
+          matchedCodeCount: 0,
+          priceHistory: [],
+          yearlyClaims: [],
+          triangulationNote: '健保署 CSV 實查 0 筆（台灣健保尚未收載此成分）'
+        };
+      }
       return null;
     }
 
@@ -317,6 +335,8 @@ window.NhiDataAnalyzer = (function () {
       : `已從健保署用藥品項檔匹配 ${priceHistory.length} 個健保代碼與歷年支付價（上傳年度申報量 CSV 後即可自動算出 Top-Down 實際申報總額）。`;
 
     return {
+      checked: true,
+      matchedCount: priceRecords.length + claimRecords.length,
       dataSource: '健保署開放資料 CSV 實測 (NHIA Open Data)',
       filesUsed: parsedFileSummaries,
       matchedCodeCount: matchedCodes.size,

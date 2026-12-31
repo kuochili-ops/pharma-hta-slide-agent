@@ -91,9 +91,19 @@ window.TwGovDataAnalyzer = (function () {
         raw
           .split(/[()（）/／,，;；、\s]+/)
           .map((s) => s.trim().toLowerCase())
-          .filter((s) => s.length >= 2)
+          .filter((s) => (/^[\x00-\x7f]+$/.test(s) ? s.length >= 4 : s.length >= 2))
       )
     ];
+  }
+
+  // v18 strict matching: ASCII tokens must match on word boundaries; CJK uses substring
+  function tokenHit(text, tokens) {
+    const t = String(text || '').toLowerCase();
+    return tokens.some((tok) =>
+      /^[\x00-\x7f]+$/.test(tok)
+        ? new RegExp('(?:^|[^a-z0-9])' + tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?:[^a-z0-9]|$)').test(t)
+        : t.includes(tok)
+    );
   }
 
   function detectGovCsvType(headers) {
@@ -122,12 +132,17 @@ window.TwGovDataAnalyzer = (function () {
     let patentLinkage = null;
     const filesUsed = [];
 
+    const uploaded = { tfda: false, epi: false, patent: false };
+
     for (const f of files) {
       const text = await decodeFileText(f);
       const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
       if (lines.length < 2) continue;
       const headers = parseCsvLine(lines[0]);
       const type = detectGovCsvType(headers);
+      if (type === 'tfda_license') uploaded.tfda = true;
+      if (type === 'gov_epi') uploaded.epi = true;
+      if (type === 'tfda_patent') uploaded.patent = true;
 
       // 1) TFDA 西藥許可證 CSV
       if (type === 'tfda_license') {
@@ -154,7 +169,7 @@ window.TwGovDataAnalyzer = (function () {
             .join(' ')
             .toLowerCase();
 
-          if (!drugTokens.some((t) => hay.includes(t))) continue;
+          if (!tokenHit(hay, drugTokens)) continue;
 
           matched.push({
             licenseNo: iNo >= 0 ? cols[iNo] : '',
@@ -239,7 +254,7 @@ window.TwGovDataAnalyzer = (function () {
         for (let r = 1; r < lines.length; r++) {
           const cols = parseCsvLine(lines[r]);
           const hay = (iDrug >= 0 ? cols[iDrug] : lines[r]).toLowerCase();
-          if (!drugTokens.some((t) => hay.includes(t))) continue;
+          if (!tokenHit(hay, drugTokens)) continue;
 
           const expiry = iExpiry >= 0 ? normalizeDate(cols[iExpiry]) : '';
           const p4Val = iP4 >= 0 ? cols[iP4] : '';
@@ -271,12 +286,13 @@ window.TwGovDataAnalyzer = (function () {
       }
     }
 
-    if (!tfdaLicenses && !govEpi && !patentLinkage) return null;
+    if (!tfdaLicenses && !govEpi && !patentLinkage && !uploaded.tfda && !uploaded.epi && !uploaded.patent) return null;
 
     return {
       tfdaLicenses,
       govEpi,
       patentLinkage,
+      uploaded,
       filesUsed
     };
   }
