@@ -204,6 +204,19 @@
   delete raw7n.meta.dosage;
   T('P7b 模型不給劑量時仍有劑量', /23\.7 mg/.test(DV.compose(raw7n, evidence(), baseCtx()).meta.dosage));
 
+  // ---------- NHIA claim volume must never become the patient funnel base ----------
+  const claimCtx = baseCtx({ nhiCsvUploaded: true, hasNhiCsvMatch: true, nhiTarget: { checked: true, matchedCount: 3, yearlyClaims: [{ year: '2025', volume: 60000, avgPrice: 1533, grossRevenueTwd100M: 0.92 }], priceHistory: [] } });
+  const evN = evidence([{ id: 'NHI-CSV', type: 'NHIA CSV', drugScope: 'target', title: 'n', url: '', text: '2025 年 申報量 60000 加權價 1533' }]);
+  const rawN1 = rawOK();
+  rawN1.patientFunnel.baseInput = { mode: 'count', label: '年度申報量', value: 60000, isAssumption: false, sourceId: 'NHI-CSV', quote: '申報量 60000' };
+  const dN1 = DV.compose(rawN1, evN, claimCtx);
+  T('N1 以 NHI-CSV 申報量 60000 當漏斗母數 → 拒絕（無漏斗、KPI 資料不足、記錄 nhi_volume_not_patient_count）',
+    dN1.patientFunnel.stages.length === 0 && dN1.executiveSummary.kpis.some((k) => k.label === '年度目標病患' && k.value === '資料不足') && dN1.validationReport.items.some((i) => i.reason === 'nhi_volume_not_patient_count'), JSON.stringify(dN1.patientFunnel.stages));
+  const rawN2 = rawOK();
+  rawN2.patientFunnel.baseInput = { mode: 'count', label: '年度病人', value: 60000, isAssumption: true };
+  const dN2 = DV.compose(rawN2, evN, claimCtx);
+  T('N2 模型把申報量 60000 標成「假設」偷渡成病人數 → 同樣拒絕', dN2.patientFunnel.stages.length === 0 && dN2.validationReport.items.some((i) => i.reason === 'nhi_volume_not_patient_count'), JSON.stringify(dN2.patientFunnel.stages));
+
   // ---------- NHIA CSV uploaded but 0 rows matched (e.g. Voclosporin) ----------
   const raw0 = rawOK();
   const deck0 = DV.compose(raw0, evidence(), baseCtx({ nhiCsvUploaded: true, nhiTarget: { checked: true, matchedCount: 0 } }));

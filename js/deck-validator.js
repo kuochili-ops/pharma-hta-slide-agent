@@ -502,6 +502,14 @@ window.DeckValidator = (function () {
       base = { exact: epi.totalPatients, label: `${epi.diseaseLabel}（${epi.latestYear}）`, isAssumption: false, tag: '[TW-EPI]', note: epi.summary };
     } else if (pf.baseInput && pf.baseInput.value != null && Number.isFinite(Number(pf.baseInput.value))) {
       const bi = pf.baseInput;
+      // NHIA claim volumes are order units (醫令量), not patients: never usable as the funnel base
+      const claimVols = new Set();
+      [ctx.nhiTarget, ctx.nhiAnalog].forEach((b) => ((b && b.yearlyClaims) || []).forEach((c) => Number(c.volume) > 0 && claimVols.add(Math.round(Number(c.volume)))));
+      if (/^NHI-CSV/i.test(String(bi.sourceId || '')) || (bi.mode !== 'rate_per_100k' && claimVols.has(Math.round(Number(bi.value))))) {
+        rep.stats.removed++;
+        rep.add('patientFunnel.baseInput', 'nhi_volume_not_patient_count', '健保申報量為醫令單位，不等於病人數，不得作為漏斗母數');
+        return fail;
+      }
       let isAssumption = !!bi.isAssumption;
       let tag = '';
       if (!isAssumption) {
@@ -538,7 +546,9 @@ window.DeckValidator = (function () {
       rate = Math.max(0, Math.min(100, rate));
       let isA = true;
       let tag = '';
-      if (st.sourceId && st.quote) {
+      if (/^NHI-CSV/i.test(String(st.sourceId || ''))) {
+        rep.add(`patientFunnel.steps[${i}]`, 'nhi_volume_not_patient_count', '健保申報量不可作為病人漏斗比率依據，改為模型假設');
+      } else if (st.sourceId && st.quote) {
         const ok = checkField(`patientFunnel.steps[${i}]`, { value: String(rate), sourceId: st.sourceId, quote: st.quote }, byId, ['target'], rep);
         if (ok) {
           isA = false;
