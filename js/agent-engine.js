@@ -504,9 +504,11 @@ window.AgentEngine = (function () {
     onStep('apis', 'active');
     onLog(`開始分析目標藥品：${drugName}${indication ? `（適應症：${indication}）` : ''}${analogDrug ? `（指定類似品：${analogDrug}）` : ''}`);
 
+    const openFdaLabel = await window.ResearchTools.fetchOpenFdaLabel(drugName, onLog);
+
     const [trials, publications, processedPdfs, rawNhiBenchmark, twGovData] = await Promise.all([
       sourcesConfig.trials
-        ? window.ResearchTools.fetchClinicalTrials(drugName, indication, onLog)
+        ? window.ResearchTools.fetchClinicalTrials(drugName, indication, onLog, openFdaLabel?.indications || '')
         : Promise.resolve([]),
       sourcesConfig.pubmed
         ? window.ResearchTools.fetchPubMedArticles(drugName, indication, onLog)
@@ -554,6 +556,31 @@ window.AgentEngine = (function () {
     // ---------- STAGE 2: Taiwan NHIA / CDE HTA & Guidelines Research ----------
     onStep('hta', 'active');
     const useSearch = provider === 'gemini' && Boolean(sourcesConfig.hta || sourcesConfig.guidelines);
+
+    // ===== v15: Verified Fact Sheet (deterministic grounding shared by every stage) =====
+    const verifiedFactSheet = (() => {
+      const L = [];
+      if (openFdaLabel) {
+        L.push(`【美國 FDA 官方仕單（openFDA，已查核，原廠、劇量、禁忌、樞紐試驗數據必須嚴格以此為準，不可自行替換原廠或修改劇量）】`);
+        L.push(`- 原廠／持證商：${openFdaLabel.manufacturer || '（未載明）'}；美國商品名：${openFdaLabel.brandName || ''}；給藥途徑：${openFdaLabel.route || ''}`);
+        if (openFdaLabel.indications) L.push(`- 官方適應症：${openFdaLabel.indications}`);
+        if (openFdaLabel.dosage) L.push(`- 官方劇量與用法：${openFdaLabel.dosage}`);
+        if (openFdaLabel.boxedWarning) L.push(`- 黑框警語：${openFdaLabel.boxedWarning}`);
+        if (openFdaLabel.contraindications) L.push(`- 禁忌：${openFdaLabel.contraindications}`);
+        if (openFdaLabel.clinicalStudies) L.push(`- 樞紐試驗數據（仕單 Clinical Studies，療效數字必須從此引用，不可自行編造）：${openFdaLabel.clinicalStudies}`);
+        if (openFdaLabel.adverseReactions) L.push(`- 不良反應：${openFdaLabel.adverseReactions}`);
+      } else {
+        L.push('【openFDA 查無美國仕單】原廠、劇量、療效數字若無把握，請標註「待查核」，嚴禁捷造精確數字與建立試驗名稱。');
+      }
+      L.push('【台灣官方資料邊界規則】');
+      if (nhiCsvFiles.length > 0 && !nhiBenchmark) {
+        L.push('- 已查核使用者上傳之健保 CSV：目標藥品健保收載紀錄 = 0 筆（台灣健保尚未收載）。嚴禁捷造健保給付決議、共擬會議同意給付、健保支付價與歷年申報量價表。');
+      } else if (nhiCsvFiles.length === 0 && !useSearch) {
+        L.push('- 目前無聯網且未上傳台灣健保／TFDA CSV：嚴禁捷造「健保已給付」、TFDA 核准年月、CDE 評估報告的 ICER/BIA 數字、第 7 頁歷年申報量價表；未查核之台灣 HTA、專利 LOE、國際 HTA 結論請明確標註「未查核／模型假設」。');
+      }
+      L.push('- 所有算術（人數×年藥費）請確實驗算；第 1 頁 KPI 必須與第 7 頁預測金額一致。');
+      return `\n=== 事實鎖定表（Verified Fact Sheet，違反即視為錯誤）===\n${L.join('\n')}\n`;
+    })();
     onLog(
       provider === 'gemini'
         ? `呼叫 Gemini (${model}${useSearch ? ' + Google Search Grounding' : ''}) 進行健保署／CDE HTA 與法規調研...`
@@ -586,7 +613,7 @@ window.AgentEngine = (function () {
 - 使用者指定之台灣已上市類似品 / 標竿藥（Analog）：${analogDrug || '（未指定；若目標成分台灣未上市，請自動選定最合適之台灣已上市類似品並詳述推論理由）'}
 - 上傳的 HTA PDF 份數：${processedPdfs.length} 份 ${processedPdfs.length > 0 ? `(${processedPdfs.map((p) => p.name).join(', ')})` : ''}
 
-請提供詳盡的繁體中文研究彙整報告（包含所有具體數字、年份、臨床試驗名稱如 PFS/OS/ORR/HR、健保藥價或年藥費推估、BIA 5 年數據、病患漏斗各層轉換率、治療路徑、競品清單與優劣勢）。${extractedPdfBlock}`;
+請提供詳盡的繁體中文研究彙整報告（包含所有具體數字、年份、臨床試驗名稱如 PFS/OS/ORR/HR、健保藥價或年藥費推估、BIA 5 年數據、病患漏斗各層轉換率、治療路徑、競品清單與優劣勢）。${extractedPdfBlock}${verifiedFactSheet}`;
 
     let stage2Res;
     if (provider === 'gemini') {
@@ -880,7 +907,7 @@ window.AgentEngine = (function () {
     // 3A: Slides 1-3 (meta, analogBenchmark, executiveSummary, marketAndHta, patientFunnel)
     const prompt3A = `請根據以下台灣 HTA 與市場調研資料，為「${drugName}」嚴格輸出「第 1–3 頁」之完整合法 JSON（繁體中文，保留醫學英文縮寫如 PFS, OS, HR, MEA, BIA, ICER）。
 注意：executiveSummary.takeaways 必填 3-4 點、marketAndHta 的 diseaseBurden / htaFindings / intlHta 全部必填、patientFunnel.stages 必填 5 層遞減人數，嚴禁留空！
-${twGovBlockA}
+${twGovBlockA}${verifiedFactSheet}
 === 調研報告 ===
 ${compactResearch}
 
@@ -889,15 +916,21 @@ ${buildSchema(['meta', 'analogBenchmark', 'executiveSummary', 'marketAndHta', 'p
 
     const res3A = await runJsonCall(prompt3A);
     const part3A = safeParseJson(res3A.text);
+    if (openFdaLabel?.manufacturer) {
+      part3A.meta = part3A.meta || {};
+      part3A.meta.company = openFdaLabel.manufacturer;
+    }
 
     onLog(`第 1–3 頁完成！接著建構第 4–5 頁（臨床治療路徑、競品與健保對照矩陣）...`, 'ok');
 
     // 3B: Slides 4-5 (treatmentAlgorithm, competitorLandscape)
     const resolvedDrug = part3A?.meta?.drugName || drugName;
     const resolvedInd = part3A?.meta?.indication || indication || '主要適應症';
+    const lockFunnelLast = (part3A?.patientFunnel?.stages || []).slice(-1)[0];
+    const consistencyLock = `\n=== 跨頁一致性鎖定（第 1–3 頁已確定，第 4–9 頁不得自相矛盾）===\n- 藥品：${resolvedDrug}；原廠：${part3A?.meta?.company || '（未確認）'}；適應症：${resolvedInd}\n- 台灣上市／給付狀態（第 2 頁）：${part3A?.meta?.taiwanLaunchStatus || '（未確認）'}；${part3A?.marketAndHta?.intlHta?.[0]?.decision || ''}\n- 病患漏斗最終目標人數：${lockFunnelLast ? lockFunnelLast.count + ' 人' : '（未確認）'}；第 7 頁 Year 1 病患數與年藥費必須與第 1 頁 KPI 一致\n`;
     const prompt3B = `請為藥品「${resolvedDrug}」（適應症：${resolvedInd}）嚴格輸出「第 4–5 頁」之完整合法 JSON。
 注意：treatmentAlgorithm.columns 必須剛好 4 欄（Diagnostic / 1L / 2L / 3L+），competitorLandscape.competitors 必須剛好 4 筆（第 1 筆為目標藥品 isTarget:true，其餘 3 筆為台灣臨床主要競品）且 strategicInsight 必填！
-${twGovBlockA}
+${twGovBlockA}${verifiedFactSheet}${consistencyLock}
 === 調研摘要 ===
 ${compactResearch.slice(0, 2000)}
 
@@ -943,7 +976,7 @@ ${buildSchema(['treatmentAlgorithm', 'competitorLandscape'])}`;
 注意：marketSizing.forecast 必須剛好 5 年、strategyAndRisks.barriers 必須剛好 3 筆、strategyAndRisks.recommendations 必須剛好 3 筆，嚴禁省略 strategyAndRisks！
 ${targetPatientsHint}
 ${analogHintB}
-${nhiCsvBlock}${patentBlockB}
+${nhiCsvBlock}${patentBlockB}${verifiedFactSheet}${consistencyLock}
 === 調研摘要 ===
 ${compactResearch.slice(0, 1600)}
 
@@ -986,7 +1019,7 @@ ${buildSchema(['clinicalPipeline', 'marketSizing', 'strategyAndRisks', 'sources'
           const repairPrompt = `請為藥品「${resolvedDrug}」（適應症：${resolvedInd}）補齊以下缺漏的台灣市場與健保 HTA 簡報章節，嚴格輸出合法 JSON（所有陣列與欄位都必須填滿具體、專業的繁體中文內容，絕對不可留空）：
 
 === 調研參考 ===
-${compactResearch.slice(0, 1800)}
+${verifiedFactSheet}${compactResearch.slice(0, 1800)}
 
 === 必須補齊的 JSON 區塊 ===
 ${buildSchema(batch)}`;
@@ -1035,6 +1068,54 @@ ${buildSchema(batch)}`;
       };
     }
 
+    // ===== v15 Deterministic Guardrails (code overrides model hallucinations) =====
+    if (!deckData.meta) deckData.meta = {};
+    if (!nhiBenchmark) {
+      if (!deckData.marketSizing) deckData.marketSizing = {};
+      deckData.marketSizing.nhiClaimsBenchmark = null;
+    }
+    if (openFdaLabel?.manufacturer) {
+      deckData.meta.company = openFdaLabel.manufacturer;
+      const comps = deckData.competitorLandscape?.competitors || [];
+      const tgt = comps.find((c) => c.isTarget) || comps[0];
+      if (tgt) tgt.company = openFdaLabel.manufacturer;
+    }
+    (deckData.marketSizing?.forecast || []).forEach((f) => {
+      f.totalRevenue = Number(((Number(f.nhiRevenue) || 0) + (Number(f.selfPayRevenue) || 0)).toFixed(2));
+    });
+    {
+      const st = deckData.patientFunnel?.stages || [];
+      const top = Number(st[0]?.count) || 0;
+      st.forEach((s, i) => {
+        const c = Number(s.count) || 0;
+        const prev = i === 0 ? c : Number(st[i - 1].count) || 0;
+        s.pctOfTop = top > 0 ? Math.max(0, Math.min(100, Math.round((c / top) * 100))) : 0;
+        s.pctOfPrev = i === 0 ? '100%' : `${prev > 0 ? Math.round((c / prev) * 100) : 0}%`;
+      });
+    }
+    if (!useSearch) {
+      const tagTfda = '【待查核・未匯入 TFDA CSV】';
+      if (!twGovData?.tfdaLicenses) {
+        if (!deckData.competitorLandscape) deckData.competitorLandscape = {};
+        const cur = deckData.competitorLandscape.tfdaLicenseSummary || '';
+        if (!/未匯入|待查核/.test(cur)) {
+          deckData.competitorLandscape.tfdaLicenseSummary = `${tagTfda}模型未聯網，台灣藥證狀態請以 TFDA 資料庫實查為準。${cur}`;
+        }
+      }
+      if (!twGovData?.patentLinkage) {
+        if (!deckData.strategyAndRisks) deckData.strategyAndRisks = {};
+        const cur = deckData.strategyAndRisks.patentLinkageLoe || '';
+        if (!/未匯入|待查核/.test(cur)) {
+          deckData.strategyAndRisks.patentLinkageLoe = `【待查核・未匯入專利連結 CSV】LOE 為模型推估，台灣專利連結登載需以 TFDA 實查為準。${cur}`;
+        }
+      }
+      if (!deckData.marketAndHta) deckData.marketAndHta = {};
+      const hn = deckData.marketAndHta.notes || '';
+      if (!/未聯網查核/.test(hn)) {
+        deckData.marketAndHta.notes = `【未聯網查核】國際 HTA、ICER、BIA 為模型推估，請以 CDE／NICE／CDA-AMC 原文複核。${hn}`;
+      }
+    }
+
     // Preserve deterministic Taiwan Gov Open Data facts if CSVs were uploaded
     if (twGovData?.govEpi) {
       if (!deckData.patientFunnel) deckData.patientFunnel = {};
@@ -1064,6 +1145,9 @@ ${buildSchema(batch)}`;
         title: `使用者上傳 HTA 報告：${p.name}`,
         url: ''
       })),
+      ...(openFdaLabel
+        ? [{ type: 'openFDA / DailyMed', title: `FDA 官方仕單：${openFdaLabel.brandName || openFdaLabel.genericName}（${openFdaLabel.manufacturer}）`, url: openFdaLabel.url }]
+        : []),
       ...(Array.isArray(deckData.sources) ? deckData.sources : []),
       ...stage2Res.groundedSources.slice(0, 8),
       ...trials.slice(0, 3).map((t) => ({

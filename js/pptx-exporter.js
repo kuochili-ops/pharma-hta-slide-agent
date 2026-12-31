@@ -104,13 +104,15 @@ window.PptxExporter = (function () {
           x: x + 0.16, y: 2.88, w: 2.53, h: 0.28,
           fontFace: FONT, fontSize: 9.5, color: '94A3B8', bold: true
         });
+        const valStr = String(k.value || '');
+        const valFont = valStr.length > 15 ? 12.5 : valStr.length > 10 ? 15.5 : 20;
         s.addText(k.value || '', {
-          x: x + 0.16, y: 3.18, w: 2.53, h: 0.45,
-          fontFace: FONT, fontSize: 20, bold: true, color: '5EEAD4'
+          x: x + 0.16, y: 3.16, w: 2.53, h: 0.48,
+          fontFace: FONT, fontSize: valFont, bold: true, color: '5EEAD4', valign: 'middle'
         });
         s.addText(k.note || '', {
-          x: x + 0.16, y: 3.66, w: 2.53, h: 0.45,
-          fontFace: FONT, fontSize: 9, color: 'CBD5E1'
+          x: x + 0.16, y: 3.68, w: 2.53, h: 0.46,
+          fontFace: FONT, fontSize: 9, color: 'CBD5E1', valign: 'top'
         });
       });
 
@@ -530,6 +532,10 @@ window.PptxExporter = (function () {
           margin: [3, 4, 3, 4]
         });
         nextY += 1.55;
+      } else {
+        s.addShape('roundRect', { x: 8.38, y: nextY, w: 4.32, h: 0.66, fill: { color: 'F1F5F9' }, line: { color: C.border, pt: 0.75 } });
+        s.addText('未匯入健保署 CSV（防幻覺機制已鎖定不捷造歷年申報數據；可於左側 2B 區匯入 CSV 自動帶入實測值）', { x: 8.48, y: nextY + 0.03, w: 4.12, h: 0.6, fontFace: FONT, fontSize: 8, color: C.muted, valign: 'middle' });
+        nextY += 0.76;
       }
 
       if (prices.length > 0) {

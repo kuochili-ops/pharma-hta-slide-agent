@@ -20,18 +20,24 @@ window.ResearchTools = (function () {
   /**
    * Fetch Phase 2/3/4 clinical trials from ClinicalTrials.gov API v2
    */
-  async function fetchClinicalTrials(drugName, indication = '', log = () => {}) {
+  async function fetchClinicalTrials(drugName, indication = '', log = () => {}, fdaIndicationHint = '') {
     const term = normalizeQueryTerm(drugName);
     const isPureEnglishCond = indication && /[a-zA-Z]/.test(indication) && !/[\u4e00-\u9fff]/.test(indication);
+    const hintText = `${isPureEnglishCond ? indication : ''} ${fdaIndicationHint || ''}`.toLowerCase();
+    const wantsOphthalmic = /ophthalm|dry eye|uveitis|glaucoma|conjunctiv|keratitis/.test(hintText);
 
-    async function queryOnce(useCond) {
+    async function queryOnce(useCond, phaseFilter) {
       const params = new URLSearchParams({
         'query.intr': term,
-        pageSize: '8',
+        pageSize: '12',
         format: 'json'
       });
       if (useCond && isPureEnglishCond) {
         params.set('query.cond', normalizeQueryTerm(indication));
+      }
+      if (phaseFilter) {
+        params.set('filter.advanced', 'AREA[Phase](PHASE2 OR PHASE3)');
+        params.set('sort', 'EnrollmentCount:desc');
       }
       const url = `https://clinicaltrials.gov/api/v2/studies?${params.toString()}`;
       const res = await fetch(url);
@@ -43,11 +49,10 @@ window.ResearchTools = (function () {
     log(`查詢 ClinicalTrials.gov API v2: ${term}...`);
 
     try {
-      let rawStudies = await queryOnce(isPureEnglishCond);
-      if (rawStudies.length === 0 && isPureEnglishCond) {
-        rawStudies = await queryOnce(false);
-      }
-      const studies = rawStudies.map((s) => {
+      let rawStudies = await queryOnce(isPureEnglishCond, true);
+      if (rawStudies.length === 0 && isPureEnglishCond) rawStudies = await queryOnce(false, true);
+      if (rawStudies.length === 0) rawStudies = await queryOnce(false, false);
+      const mapped = rawStudies.map((s) => {
         const p = s.protocolSection || {};
         const idMod = p.identificationModule || {};
         const statusMod = p.statusModule || {};
@@ -69,11 +74,69 @@ window.ResearchTools = (function () {
         };
       });
 
-      log(`ClinicalTrials.gov 回傳 ${studies.length} 筆臨床試驗`, 'ok');
+      // Relevance scoring: drop unrelated ophthalmic/tiny terminated studies for systemic drugs
+      const tokens = (hintText.match(/[a-z]{5,}/g) || []).filter((t) => !/^(adult|patients|treatment|disease|therapy|indicated|chronic|active|combination|with|after|prior|lines|systemic)$/.test(t));
+      const scored = mapped.map((t) => {
+        const hay = `${t.title} ${t.conditions}`.toLowerCase();
+        let score = 0;
+        tokens.forEach((tok) => { if (hay.includes(tok.slice(0, 6))) score += 2; });
+        if (!wantsOphthalmic && /ophthalm|dry eye|keratoconjunctivitis|uveitis|eye drop/.test(hay)) score -= 6;
+        const n = Number(t.enrollment) || 0;
+        if (/TERMINATED|WITHDRAWN/i.test(t.status) && n < 25) score -= 4;
+        if (/PHASE ?3/i.test(t.phase)) score += 1;
+        return { t, score, n };
+      });
+      scored.sort((a, b) => b.score - a.score || b.n - a.n);
+      const studies = scored.slice(0, 6).map((x) => x.t);
+
+      log(`ClinicalTrials.gov 回傳 ${studies.length} 筆 Phase 2/3 相關臨床試驗（已依適應症相關度與收案數排序）`, 'ok');
       return studies;
     } catch (err) {
       log(`ClinicalTrials.gov 查詢略過（${err.message}），將改由 Gemini Search 補強`, 'warn');
       return [];
+    }
+  }
+
+  /**
+   * Fetch official US FDA label (openFDA) for deterministic grounding: manufacturer, dosing, indications, trials, AEs
+   */
+  async function fetchOpenFdaLabel(drugName, log = () => {}) {
+    const term = normalizeQueryTerm(drugName);
+    if (!term || /[\u4e00-\u9fff]/.test(term)) return null;
+    log(`查詢 openFDA 官方仕單: ${term}...`);
+    const clean = (arr, n) => (Array.isArray(arr) ? arr.join(' ') : String(arr || '')).replace(/\s+/g, ' ').trim().slice(0, n);
+    const tryField = async (field) => {
+      const url = `https://api.fda.gov/drug/label.json?search=openfda.${field}:%22${encodeURIComponent(term)}%22&limit=1`;
+      const res = await fetch(url);
+      if (!res.ok) return null;
+      const data = await res.json();
+      return data.results && data.results[0] ? data.results[0] : null;
+    };
+    try {
+      const r = (await tryField('generic_name')) || (await tryField('brand_name'));
+      if (!r) {
+        log(`openFDA 查無「${term}」美國仕單（可能尚未在美國上市），原廠與劇量將由模型推估並標註待查核`, 'warn');
+        return null;
+      }
+      const o = r.openfda || {};
+      const label = {
+        brandName: (o.brand_name || [])[0] || '',
+        genericName: (o.generic_name || [])[0] || term,
+        manufacturer: (o.manufacturer_name || [])[0] || '',
+        route: (o.route || []).join(', '),
+        indications: clean(r.indications_and_usage, 750),
+        dosage: clean(r.dosage_and_administration, 950),
+        boxedWarning: clean(r.boxed_warning, 450),
+        contraindications: clean(r.contraindications, 400),
+        adverseReactions: clean(r.adverse_reactions, 850),
+        clinicalStudies: clean(r.clinical_studies, 1200),
+        url: `https://dailymed.nlm.nih.gov/dailymed/search.cfm?query=${encodeURIComponent(term)}`
+      };
+      log(`openFDA 官方仕單命中：${label.brandName}（原廠：${label.manufacturer}）`, 'ok');
+      return label;
+    } catch (err) {
+      log(`openFDA 查詢略過（${err.message}）`, 'warn');
+      return null;
     }
   }
 
@@ -184,6 +247,7 @@ window.ResearchTools = (function () {
 
   return {
     fetchClinicalTrials,
+    fetchOpenFdaLabel,
     fetchPubMedArticles,
     readPdfAsBase64,
     extractPdfText
