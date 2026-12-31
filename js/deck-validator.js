@@ -46,6 +46,9 @@ window.DeckValidator = (function () {
 
   // Taiwan-topic whitelist (v19): a sentence that touches the topic must cite the matching evidence, number or not.
   const FOREIGN_REG = /FDA|EMA|PMDA|NMPA|美國|歐盟|日本|中國/;
+  // v21: only factual status claims need evidence; advisory / conditional strategy sentences (no status cue, no digit) pass
+  const STATUS_CUE_RE = /已|目前|現行|現已|核准|取得|收載|納入|給付中|自[^，。；]{0,12}起|於\s*(?:19|20)\d{2}/;
+  const ADVISORY_CUE_RE = /建議|需|應|可評估|可考慮|未來|計畫|規劃|準備|申請|若|常需|一般而言/;
   const TW_CTX = /台灣|臺灣|TFDA|國內|本國/;
   const DOMAIN_RULES = [
     {
@@ -370,6 +373,9 @@ window.DeckValidator = (function () {
       for (const rule of DOMAIN_RULES) {
         const hit = rule.test ? rule.test(sent) : rule.re.test(sent);
         if (!hit) continue;
+        const sentNoTags = sent.replace(SOURCE_TAG_RE, ' ');
+        // advisory / conditional strategy sentence: no status wording, no digits (never for foreign-HTA decisions)
+        if (!rule.official && ADVISORY_CUE_RE.test(sentNoTags) && !STATUS_CUE_RE.test(sentNoTags) && !/\d/.test(sentNoTags)) continue;
         const ok = validIds.some((id) => {
           const ev = byId[id];
           if (rule.acceptId(id, ev) && (ctx[rule.flag] !== false || (rule.official && OFFICIAL_HTA_URL.test(ev.url || '')))) return true;
@@ -439,6 +445,68 @@ window.DeckValidator = (function () {
       kept.push(sent);
     });
     return kept.join('');
+  }
+
+  // v21: units per day parsed from the FDA label dosage (by code). Returns null instead of guessing.
+  const WORD_NUM = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8 };
+  function dailyFrequency(s) {
+    if (/four times (?:a |per )?(?:day|daily)|\bQID\b/i.test(s)) return 4;
+    if (/three times (?:a |per )?(?:day|daily)|\bTID\b/i.test(s)) return 3;
+    if (/twice (?:a |per )?(?:day|daily)|two times (?:a |per )?day|\bBID\b|every 12 hours/i.test(s)) return 2;
+    if (/once (?:a |per )?(?:day|daily)|\bQD\b|every day|\bdaily\b/i.test(s)) return 1;
+    return null;
+  }
+  function parseDailyDosageUnits(label, byId, nhiBench) {
+    let raw = (label && (label.fullDosage || label.dosage)) || '';
+    if (!raw && byId && byId['FDA-1']) {
+      const m = String(byId['FDA-1'].text || '').match(/DOSAGE AND ADMINISTRATION:\s*([\s\S]*?)(?:\n[A-Z][A-Z &]+:|$)/);
+      raw = m ? m[1] : '';
+    }
+    raw = String(raw).replace(/\s+/g, ' ').trim();
+    if (!raw) return null;
+    const s = raw.split(/(?<=[.;!?])\s+(?=[A-Z(])/).find((x) => /\d\s*mg\b/i.test(x) || /\b(?:one|two|three|four|five|six|\d)\s+(?:capsules?|tablets?)\b/i.test(x));
+    if (!s || /mg\s*\/\s*(?:kg|m2|m\u00b2)/i.test(s)) return null;
+    const f = dailyFrequency(s);
+    if (!f) return null;
+    const num = (t) => (WORD_NUM[String(t).toLowerCase()] != null ? WORD_NUM[String(t).toLowerCase()] : Number(t));
+    let units = null;
+    let desc = '';
+    // Path A: an explicit number of capsules / tablets per dose
+    const a = s.match(/\b(one|two|three|four|five|six|\d)\s*(?:x\s*)?(?:\d+(?:\.\d+)?\s*mg\s+)?(?:capsules?|tablets?)\b/i);
+    if (a) {
+      units = num(a[1]) * f;
+      desc = `${a[0]} × ${f} 次／日`;
+    } else {
+      // Path B: daily dose (mg) / strength of the NHIA-listed unit (mg)
+      const dose = s.match(/(\d+(?:\.\d+)?)\s*mg\b/i);
+      const spec = nhiBench && (nhiBench.priceHistory || [])[0] && String(nhiBench.priceHistory[0].spec || '').match(/(\d+(?:\.\d+)?)\s*mg/i);
+      if (!dose || !spec) return null;
+      units = (Number(dose[1]) * f) / Number(spec[1]);
+      desc = `${dose[1]} mg × ${f} 次／日 ÷ 健保常規 ${spec[1]} mg`;
+    }
+    if (!(units >= 0.5 && units <= 24) || Math.abs(units - Math.round(units * 2) / 2) > 0.05) return null;
+    return { dailyUnits: Math.round(units * 2) / 2, desc };
+  }
+
+  function computeNhiEquivalentPatients(nhiBench, label, byId) {
+    if (!nhiBench || !(nhiBench.matchedCount > 0) || !Array.isArray(nhiBench.yearlyClaims) || !nhiBench.yearlyClaims.length) return null;
+    const latest = nhiBench.yearlyClaims[nhiBench.yearlyClaims.length - 1];
+    if (!(Number(latest.volume) > 0)) return null;
+    const parsed = parseDailyDosageUnits(label, byId, nhiBench);
+    if (!parsed) return null;
+    const exactPatients = Number(latest.volume) / (parsed.dailyUnits * 365);
+    const equivalentPatients = Math.round(exactPatients);
+    const NOTE = '依健保申報量換算之估計（非病人實數）';
+    return {
+      year: latest.year,
+      volume: latest.volume,
+      dailyUnits: parsed.dailyUnits,
+      dailyDoseDesc: parsed.desc,
+      exactPatients,
+      equivalentPatients,
+      label: NOTE,
+      formula: `${latest.year} 年健保申報量 ${Number(latest.volume).toLocaleString('en-US')} ÷（每日 ${parsed.dailyUnits} 單位 × 365 天）≈ ${equivalentPatients.toLocaleString('en-US')} 人／年（${NOTE}，每日單位數來自仿單用法用量：${parsed.desc}）[NHI-CSV][FDA-1]`
+    };
   }
 
   // FDA label: first sentence of DOSAGE AND ADMINISTRATION that carries a dose, extracted by code (not by the model)
@@ -691,6 +759,7 @@ window.DeckValidator = (function () {
       govEpiAnchor: ctx.twGovData && ctx.twGovData.govEpi ? ctx.twGovData.govEpi.summary : `${UNVERIFIED}：未匯入國健署／衛福部統計 CSV，母數與各層比率為「${TAG_ASSUMPTION}」。`,
       notes: sweepText('patientFunnel.notes', pfRaw.notes, o),
       populationConstant: `${TW_POPULATION.count.toLocaleString('en-US')} 人（${TW_POPULATION.year}；${TW_POPULATION.source}）`,
+      nhiEquivalentPatients: computeNhiEquivalentPatients(ctx.nhiTarget, label, byId),
       _empty: funnel.stages.length === 0
     };
 
@@ -980,5 +1049,5 @@ window.DeckValidator = (function () {
     return rep;
   }
 
-  return { compose, sweepFinal, recompute, sweepText: (t, o) => sweepText('text', t, o), materialNumbers, materialNumberTokens, extractFdaDosage, stripRevisedDates, numInText, normText, checkField, computeFunnel, computeForecast, makeCtx, Report, TW_POPULATION, NO_DATA, UNVERIFIED, TAG_ASSUMPTION, TAG_USER };
+  return { compose, sweepFinal, recompute, sweepText: (t, o) => sweepText('text', t, o), materialNumbers, materialNumberTokens, extractFdaDosage, parseDailyDosageUnits, computeNhiEquivalentPatients, stripRevisedDates, numInText, normText, checkField, computeFunnel, computeForecast, makeCtx, Report, TW_POPULATION, NO_DATA, UNVERIFIED, TAG_ASSUMPTION, TAG_USER };
 })();

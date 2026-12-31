@@ -526,7 +526,7 @@ window.AgentEngine = (function () {
     "baseInput": {
       "mode": "count 或 rate_per_100k",
       "label": "第 1 層母數名稱",
-      "value": "數值或 null（只填原始數值，不得自行乘出結果）。嚴禁使用健保申報量（NHI-CSV 醫令量／顆數／支數）作為病人數母數；沒有流行病學或國健署統計時請填 null",
+      "value": "數值或 null（只填原始數值，不得自行乘出結果）。嚴禁使用健保申報量（NHI-CSV 醫令量／顆數／支數）作為病人數母數；沒有流行病學或國健署統計時請填 null；模型亦不得自行將申報量換算為病人數（已收載藥品由程式另行計算等效治療人數並列顯示）",
       "isAssumption": "布林值（無官方來源時必為 true）",
       "isSubpopulation": "布林值（若比率只適用特定年齡或族群，例如 10–79 歲，填 true）",
       "populationBase": { "count": "人口基礎數值或 null", "year": "年份或 null" },

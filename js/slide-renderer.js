@@ -293,6 +293,13 @@ window.SlideRenderer = (function () {
                       : ''
                   }
                   ${
+                    pf.nhiEquivalentPatients
+                      ? `<div style="margin-top:6px;padding:6px 8px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:5px;font-size:10px;color:#166534;line-height:1.4;">
+                          <strong>📊 等效治療人數（${esc(pf.nhiEquivalentPatients.label)}）：</strong>約 ${fmtNum(pf.nhiEquivalentPatients.equivalentPatients)} 人／年<br/>${esc(pf.nhiEquivalentPatients.formula)}
+                        </div>`
+                      : ''
+                  }
+                  ${
                     (pf.keyAssumptions || []).length
                       ? `<div style="margin-top:auto;padding-top:8px;border-top:1px dashed #cbd5e1;font-size:10.5px;color:#475569;">
                           ${pf.keyAssumptions.map((a) => `• ${esc(a)}`).join('<br/>')}

@@ -204,6 +204,33 @@
   delete raw7n.meta.dosage;
   T('P7b 模型不給劑量時仍有劑量', /23\.7 mg/.test(DV.compose(raw7n, evidence(), baseCtx()).meta.dosage));
 
+  // ---------- v21: advisory / conditional strategy sentences pass; factual status claims still need evidence ----------
+  [
+    '建議先準備藥物經濟學資料，以利未來申請健保給付。',
+    '若要進入台灣市場，需先向 TFDA 申請藥證。',
+    '可評估以專案進口方式供應病人。',
+    '高價藥進入健保常需簽訂 MEA。'
+  ].forEach((s, i) => T(`A${i + 1} 必須保留（策略建議／條件句）：${s}`, sw(s) === s, sw(s)));
+  [
+    '建議於健保已給付後推廣。',
+    '建議申請健保給付 1,200 元。',
+    'NICE 建議給付此藥。',
+    '建議由 AbbVie 代理。'
+  ].forEach((s, i) => T(`A-guard${i + 1} 建議句夾帶狀態用語／數字／國外 HTA 結論／憑空公司名 → 仍刪除：${s}`, sw(s) === '', sw(s)));
+
+  // ---------- v21: deterministic NHIA equivalent-patient reference (not a funnel base) ----------
+  const ibrBench = { checked: true, matchedCount: 3, priceHistory: [{ spec: 'Imbruvica 140MG', latestPrice: 1533 }], yearlyClaims: [{ year: '2025', volume: 60000, avgPrice: 1533, grossRevenueTwd100M: 0.92 }] };
+  const ibrLabel = { manufacturer: 'Pharmacyclics LLC', brandName: 'IMBRUVICA', genericName: 'ibrutinib', fullDosage: 'The recommended dose for CLL/SLL is 420 mg taken orally once daily. Swallow capsules whole with water.' };
+  const eq = DV.computeNhiEquivalentPatients(ibrBench, ibrLabel, {});
+  T('EQ1 Ibrutinib：420 mg QD ÷ 健保 140MG = 3 單位／日；60,000 ÷ (3×365) ≈ 55 人，標示「依健保申報量換算之估計（非病人實數）」', eq && eq.dailyUnits === 3 && eq.equivalentPatients === 55 && eq.label === '依健保申報量換算之估計（非病人實數）', JSON.stringify(eq));
+  const eqV = DV.parseDailyDosageUnits({ fullDosage: 'The recommended starting dose is 23.7 mg (three 7.9 mg capsules) twice daily.' }, {}, null);
+  T('EQ2 Voclosporin：three 7.9 mg capsules twice daily = 6 單位／日', eqV && eqV.dailyUnits === 6, JSON.stringify(eqV));
+  T('EQ3 以體重／體表面積計量（10 mg/kg）無法換算 → null，不猜', DV.parseDailyDosageUnits({ fullDosage: 'Administer 10 mg/kg intravenously once daily.' }, {}, ibrBench) === null);
+  T('EQ4 無健保命中 → null', DV.computeNhiEquivalentPatients({ checked: true, matchedCount: 0 }, ibrLabel, {}) === null);
+  const deckEq = DV.compose(rawOK(), evidence(), baseCtx({ nhiCsvUploaded: true, hasNhiCsvMatch: true, nhiTarget: ibrBench, openFdaLabel: Object.assign({}, baseCtx().openFdaLabel, { fullDosage: ibrLabel.fullDosage }) }));
+  const htmlEq = window.SlideRenderer.getSlides(deckEq)[2].render();
+  T('EQ5 第 3 頁並列顯示等效治療人數與「非病人實數」註記；漏斗階層本身不受影響', /依健保申報量換算之估計（非病人實數）/.test(htmlEq) && deckEq.patientFunnel.stages.length > 0 && deckEq.patientFunnel.nhiEquivalentPatients.equivalentPatients === 55);
+
   // ---------- NHIA claim volume must never become the patient funnel base ----------
   const claimCtx = baseCtx({ nhiCsvUploaded: true, hasNhiCsvMatch: true, nhiTarget: { checked: true, matchedCount: 3, yearlyClaims: [{ year: '2025', volume: 60000, avgPrice: 1533, grossRevenueTwd100M: 0.92 }], priceHistory: [] } });
   const evN = evidence([{ id: 'NHI-CSV', type: 'NHIA CSV', drugScope: 'target', title: 'n', url: '', text: '2025 年 申報量 60000 加權價 1533' }]);

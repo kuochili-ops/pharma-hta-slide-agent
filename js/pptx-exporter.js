@@ -271,6 +271,9 @@ window.PptxExporter = (function () {
         ...(pf.govEpiAnchor
           ? [{ text: `【官方統計母數】${pf.govEpiAnchor}`, options: { bullet: false, bold: true, fontSize: 8.8, color: C.blue, breakLine: true, paraSpaceAfter: 6 } }]
           : []),
+        ...(pf.nhiEquivalentPatients
+          ? [{ text: `【${pf.nhiEquivalentPatients.label}】等效治療人數約 ${Number(pf.nhiEquivalentPatients.equivalentPatients).toLocaleString('en-US')} 人／年（${pf.nhiEquivalentPatients.formula}）`, options: { bullet: false, bold: true, fontSize: 8.6, color: '166534', breakLine: true, paraSpaceAfter: 6 } }]
+          : []),
         ...stages.map((st) => ({
           text: `${st.stage.replace(/^\d+\.\s*/, '')} (${st.pctOfPrev})：${st.assumption}`,
           options: { bullet: true, fontSize: 9.0, color: C.slate, breakLine: true, paraSpaceAfter: 4 }
