@@ -511,7 +511,7 @@ window.AgentEngine = (function () {
         ? window.ResearchTools.fetchClinicalTrials(drugName, indication, onLog, openFdaLabel?.indications || '')
         : Promise.resolve([]),
       sourcesConfig.pubmed
-        ? window.ResearchTools.fetchPubMedArticles(drugName, indication, onLog)
+        ? window.ResearchTools.fetchPubMedArticles(drugName, indication, onLog, openFdaLabel?.indications || '')
         : Promise.resolve([]),
       Promise.all(
         pdfFiles.map(async (f) => {
@@ -578,6 +578,7 @@ window.AgentEngine = (function () {
       } else if (nhiCsvFiles.length === 0 && !useSearch) {
         L.push('- 目前無聯網且未上傳台灣健保／TFDA CSV：嚴禁捏造「健保已給付」、TFDA 核准年月、CDE 評估報告的 ICER/BIA 數字、第 7 頁歷年申報量價表；未查核之台灣 HTA、專利 LOE、國際 HTA 結論請明確標註「未查核／模型假設」。');
       }
+      L.push('- 台灣健保並無公告固定 ICER 門檻，嚴禁自創「台灣官方 ICER 門檻」；未聯網查核時，NICE／CDA-AMC／PBAC 決策若不確定一律填「待聯網查核」，嚴禁猜測「建議納入」或「拒絕納入」。');
       L.push('- 所有算術（人數×年藥費）請確實驗算；第 1 頁 KPI 必須與第 7 頁預測金額一致。');
       return `\n=== 事實鎖定表（Verified Fact Sheet，違反即視為錯誤）===\n${L.join('\n')}\n`;
     })();
@@ -1091,6 +1092,30 @@ ${buildSchema(batch)}`;
         const prev = i === 0 ? c : Number(st[i - 1].count) || 0;
         s.pctOfTop = top > 0 ? Math.max(0, Math.min(100, Math.round((c / top) * 100))) : 0;
         s.pctOfPrev = i === 0 ? '100%' : `${prev > 0 ? Math.round((c / prev) * 100) : 0}%`;
+      });
+    }
+    // ===== v17: Slide 1 <-> Slide 7 revenue sync + intl HTA tagging =====
+    {
+      const fc = deckData.marketSizing?.forecast || [];
+      const fc5YrSum = Number(fc.reduce((a, f) => a + (Number(f.totalRevenue) || 0), 0).toFixed(2));
+      const fcY1 = Number(fc[0]?.totalRevenue || 0);
+      (deckData.executiveSummary?.kpis || []).forEach((k) => {
+        const lab = k.label || '';
+        if (fc5YrSum > 0 && /5\s*年|五年|BIA/i.test(lab)) {
+          k.value = `NT$ ${fc5YrSum} 億`;
+          if (!/同步驗算/.test(k.note || '')) k.note = `${k.note || ''}（與第 7 頁 5 年預測同步驗算）`;
+        } else if (fcY1 > 0 && /年藥費|首年|年市場/.test(lab)) {
+          k.value = `NT$ ${fcY1} 億`;
+          if (!/同步驗算/.test(k.note || '')) k.note = `${k.note || ''}（與第 7 頁首年預測同步驗算）`;
+        }
+      });
+      (deckData.marketAndHta?.intlHta || []).forEach((row) => {
+        const isTw = /台灣|NHIA|CDE/i.test(row.agency || '');
+        if (isTw && nhiCsvFiles.length > 0 && !nhiBenchmark) {
+          row.decision = '尚未納入健保給付（CSV 實查 0 筆）';
+        } else if (!isTw && !useSearch && processedPdfs.length === 0 && !/待查核|待聯網/.test(row.decision || '')) {
+          row.decision = `${row.decision || ''}（待聯網查核）`;
+        }
       });
     }
     if (!useSearch) {

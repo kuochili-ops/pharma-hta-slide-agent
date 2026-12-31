@@ -61,12 +61,13 @@ window.ResearchTools = (function () {
         const condMod = p.conditionsModule || {};
 
         const phases = (designMod.phases || []).join(', ') || 'N/A';
+        const whyStopped = (statusMod.whyStopped || '').replace(/\s+/g, ' ').trim();
         const nctId = idMod.nctId || '';
         return {
           nctId,
           title: idMod.briefTitle || idMod.officialTitle || 'Untitled Study',
           phase: phases.replace(/PHASE/g, 'Phase '),
-          status: statusMod.overallStatus || 'Unknown',
+          status: whyStopped ? `${statusMod.overallStatus || 'Unknown'} (${whyStopped.slice(0, 80)})` : (statusMod.overallStatus || 'Unknown'),
           sponsor: sponsorMod.leadSponsor?.name || 'Unknown',
           enrollment: designMod.enrollmentInfo?.count ? String(designMod.enrollmentInfo.count) : 'N/A',
           conditions: (condMod.conditions || []).slice(0, 3).join('; '),
@@ -143,21 +144,29 @@ window.ResearchTools = (function () {
   /**
    * Fetch key publications from PubMed NCBI E-utilities
    */
-  async function fetchPubMedArticles(drugName, indication = '', log = () => {}) {
+  async function fetchPubMedArticles(drugName, indication = '', log = () => {}, fdaIndicationHint = '') {
     const term = normalizeQueryTerm(drugName);
     const isPureEnglishCond = indication && /[a-zA-Z]/.test(indication) && !/[\u4e00-\u9fff]/.test(indication);
-    const query = isPureEnglishCond
-      ? `(${term}[Title/Abstract]) AND (${normalizeQueryTerm(indication)}[Title/Abstract])`
-      : `(${term}[Title/Abstract]) AND (clinical trial[Publication Type] OR guideline[Publication Type] OR cost-effectiveness[Title/Abstract] OR Taiwan[Title/Abstract])`;
+    const noise = 'NOT (news[pt] OR comment[pt] OR editorial[pt] OR letter[pt])';
+    const condClause = isPureEnglishCond ? ` AND (${normalizeQueryTerm(indication)}[Title/Abstract])` : '';
+    const queries = [
+      `(${term}[Title/Abstract]) AND (clinical trial, phase iii[pt] OR clinical trial, phase ii[pt] OR randomized controlled trial[pt])${condClause} ${noise}`,
+      `(${term}[Title/Abstract]) AND (clinical trial[pt] OR practice guideline[pt] OR review[pt]) ${noise}`,
+      `(${term}[Title/Abstract]) ${noise}`
+    ];
 
-    const searchUrl = `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&retmode=json&retmax=6&sort=relevance&term=${encodeURIComponent(query)}`;
+    const buildSearchUrl = (q) => `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&retmode=json&retmax=6&sort=relevance&term=${encodeURIComponent(q)}`;
     log(`查詢 PubMed NCBI 文獻: ${term}...`);
 
     try {
-      const sRes = await fetch(searchUrl);
-      if (!sRes.ok) throw new Error(`HTTP ${sRes.status}`);
-      const sData = await sRes.json();
-      const ids = sData.esearchresult?.idlist || [];
+      let ids = [];
+      for (const q of queries) {
+        const sRes = await fetch(buildSearchUrl(q));
+        if (!sRes.ok) throw new Error(`HTTP ${sRes.status}`);
+        const sData = await sRes.json();
+        ids = sData.esearchresult?.idlist || [];
+        if (ids.length > 0) break;
+      }
       if (ids.length === 0) {
         log('PubMed 未直接匹配關鍵文獻，將由 Gemini Search 補強', 'warn');
         return [];
@@ -176,6 +185,7 @@ window.ResearchTools = (function () {
           const yearMatch = (item.pubdate || '').match(/\d{4}/);
           return {
             pmid,
+            pages: item.pages || '',
             title: item.title || 'Untitled',
             journal: item.source || item.fulljournalname || '',
             year: yearMatch ? yearMatch[0] : (item.pubdate || ''),
@@ -184,8 +194,11 @@ window.ResearchTools = (function () {
         })
         .filter(Boolean);
 
-      log(`PubMed 回傳 ${articles.length} 篇關鍵文獻`, 'ok');
-      return articles;
+      // Drop one-page news/commentary pieces (PubMed may mis-tag them as Phase II) when enough full papers exist
+      const fullPapers = articles.filter((a) => !a.pages || /[-–]/.test(a.pages));
+      const finalArticles = fullPapers.length >= 3 ? fullPapers : articles;
+      log(`PubMed 回傳 ${finalArticles.length} 篇關鍵文獻（已排除新聞／評論／社論與單頁短訊）`, 'ok');
+      return finalArticles;
     } catch (err) {
       log(`PubMed 查詢略過（${err.message}），將改由 Gemini Search 補強`, 'warn');
       return [];
